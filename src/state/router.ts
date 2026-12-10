@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
-export type View = "review" | "next" | "train" | "history";
-export const VIEWS: readonly View[] = ["review", "next", "train", "history"];
+export type View = "review" | "next" | "train" | "algs" | "stats" | "history";
+export const VIEWS: readonly View[] = ["review", "next", "train", "algs", "stats", "history"];
 
 export interface Route {
   view: View;

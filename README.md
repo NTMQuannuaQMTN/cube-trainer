@@ -1,13 +1,17 @@
 # Cube Coach (working name) — local CFOP practice prototype
 
-A local-only web prototype for 3×3 solvers learning or improving CFOP:
+A local-only web prototype for 3×3 solvers learning or improving CFOP. The pages are independent — open any of them directly from the top bar:
 
-1. **Review a solve** — open a local video, mark phase boundaries by hand, pick the PLL case.
-2. **Next step** — transparent, rule-based coaching from your saved records.
-3. **PLL trainer** — T, Jb, Ua, Ub, H, Z with generated diagrams, verified setups/algorithms, a real timer and self-reported results.
-4. **History** — sessions, per-case statistics, solve reviews, local data reset.
+- **Trainer** — all 57 OLL and 21 PLL cases. First choose what to master: cases are grouped by type, and every case and group shows your past results (drill times, TPS, clean rate, recognition accuracy, how often it came up in reviewed solves). Presets pick the slowest, least reliable, misrecognised, or learning cases. Then train in one of two modes:
+  - *Timed execution* — a solver-generated setup (never the algorithm reversed), a real timer, self-reported results, TPS per attempt;
+  - *Recognition* — the cube is shown in 3D (PLL) or from the top (OLL); name the case as fast as you can.
+- **Algorithms** — the full OLL/PLL library by group with learning status. Each case page lets you choose which algorithm to master (main, alternatives, or your own) and compares them with your measured times. Your own algorithm is checked locally: a cube simulation confirms it solves the case (from any angle and with any AUF), and a transparent move-cost heuristic compares it with the main algorithm.
+- **Stats** — results by group and by case: mean, Ao5/Ao12, TPS, clean rate, trend, recognition, with a chart and table view.
+- **Review a solve** — open a local video, mark phase boundaries by hand, pick the OLL and PLL cases.
+- **Next step** — transparent, rule-based coaching from your saved records.
+- **History** — sessions, solve reviews, local data reset.
 
-Everything runs in the browser. Videos are played from an object URL and never uploaded or stored; only annotations and file metadata are saved in `localStorage`. There is no backend, account, analytics or AI model.
+Everything runs in the browser. Videos are played from an object URL and never uploaded or stored; only annotations and file metadata are saved in `localStorage`. There is no backend, account, analytics, network access at runtime, or AI model. The “algorithm check” is a deterministic local simulation plus a published heuristic (see the *How the check works* section on any case page), not a language model.
 
 The working name lives in `src/config/brand.ts` (plus the `<title>` in `index.html`).
 
@@ -29,7 +33,7 @@ Port 4917 is fixed with `strictPort`: if it is busy the server stops instead of 
 
 ```sh
 npm run typecheck      # TypeScript (tsc -b)
-npm test               # Vitest unit tests (cube verification, timer, markers, coaching rules, storage)
+npm test               # Vitest unit tests (all 78 cases, setups, algorithm checker, timer, markers, coaching rules, storage)
 npm run build          # production build (adds a strict same-origin Content-Security-Policy)
 npm run test:e2e       # Playwright browser tests against `vite preview`, using the installed Google Chrome
 ```
@@ -40,25 +44,24 @@ npm run test:e2e       # Playwright browser tests against `vite preview`, using 
 
 | Path | What |
 | --- | --- |
-| `src/cube/cube.ts` | Small facelet cube model (moves, inversion, last-layer analysis) used for diagrams |
-| `src/training/` | Case model (`types.ts`, set-agnostic so OLL could be added) and the PLL library (`pll.ts`) |
+| `src/cube/cube.ts` | Sticker cube model (moves, inversion, notation) |
+| `src/cube/facelets.ts` | Fast facelet-permutation engine: case keys, orbit sizes, permutation cycles, rotation normalisation |
+| `src/training/caseData.ts` | The 57 OLL + 21 PLL cases: groups, names, algorithms |
+| `src/training/cases.ts` | Case model built from the data (states, probabilities), last-layer classification |
+| `src/training/setup.ts`, `setupWorker.ts`, `setupClient.ts` | Setup generation with the min2phase solver in a web worker |
+| `src/training/algorithms.ts` | Algorithm metrics (STM/HTM/QTM/ETM), solve check and comparison |
 | `src/review/markers.ts` | Boundary ordering/validation, skips, phase breakdown, video-metadata matching |
 | `src/timer/` | Pure timer state machine, keyboard/focus binding, React hook |
 | `src/coach/` | Rule-based recommendations and statistics |
 | `src/storage/` | Data model, versioned storage with validation, demo data |
-| `src/views/` | The four screens |
+| `src/views/` | The screens (`trainer/` holds the case chooser and the two drills) |
 | `tests/unit/` | Vitest tests |
 | `tests/e2e/` | Playwright journey tests |
 
-## Correctness of the PLL cases
+## Correctness of the cases and setups
 
-Each case's setup is the inverse of its displayed algorithm (a practice setup, not a competition scramble). `tests/unit/pll-cases.test.ts` checks, for every case, with both this project's cube model and [cubing.js](https://github.com/cubing/cubing.js):
-
-- the setup leaves F2L and centres solved and the last layer oriented;
-- the setup produces exactly the expected last-layer permutation (no AUF offset);
-- the displayed algorithm, including any final U', returns the cube to solved;
-- an independent alternative algorithm solves the same state (allowing AUF).
-
-It also checks that the facelet model agrees with cubing.js on 200 random move sequences covering every supported move type.
+- **Cases.** `tests/unit/cases.test.ts` classifies every possible last-layer state and checks that the 57 OLL and 21 PLL classes together cover all of them (orbit sizes sum to the full count), that each case is distinct, and that each case's probability matches its orbit size. Every algorithm (main and alternatives) is checked to solve its case in both this project's engine and [cubing.js](https://github.com/cubing/cubing.js). Numbering, names, groups and probabilities are compared against an independently transcribed reference list (CubeSkills OLL/PLL PDFs, test fixture only), and structural checks confirm each group's description (e.g. "corners only" cases leave edges in place).
+- **Setups.** For a timed attempt, the app builds a random state of the chosen case (random pre-AUF, and a random permutation/AUF around it) and asks the min2phase two-phase solver for a solution; the setup is that solution inverted, so it looks like a short scramble rather than the algorithm reversed. Each setup is verified to produce the case, and if it would reveal the algorithm it is regenerated. `tests/unit/setup.test.ts` checks three setups for every case in both engines.
+- **Engine.** The facelet model agrees with cubing.js on 200 random move sequences covering every supported move type.
 
 See `THIRD_PARTY_NOTICES.md` for dependencies and sources.

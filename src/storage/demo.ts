@@ -1,4 +1,6 @@
-import { emptyData, type AppData, type Attempt, type PracticeSession, type SolveReview } from "./model";
+import { algorithmKey, moveCount } from "../training/algorithms";
+import { getCase } from "../training/cases";
+import { emptyData, type AppData, type Attempt, type PracticeSession, type RecognitionAttempt, type SolveReview } from "./model";
 
 /**
  * Sample records for "Try demo data". They are stored under a separate key,
@@ -7,44 +9,94 @@ import { emptyData, type AppData, type Attempt, type PracticeSession, type Solve
  */
 export function buildDemoData(now = Date.now()): AppData {
   const day = 24 * 60 * 60 * 1000;
-  const review = (id: string, daysAgo: number, markers: SolveReview["markers"], pll: SolveReview["pll"]): SolveReview => ({
+  const review = (
+    id: string,
+    daysAgo: number,
+    markers: SolveReview["markers"],
+    oll: SolveReview["oll"],
+    pll: SolveReview["pll"],
+  ): SolveReview => ({
     id,
     createdAt: now - daysAgo * day,
     updatedAt: now - daysAgo * day,
     video: null,
     markers,
     skips: { oll: false, pll: false },
+    oll,
     pll,
     confirmedAt: now - daysAgo * day,
     sample: true,
   });
   const reviews: SolveReview[] = [
-    review("demo-review-1", 6, { start: 1.2, cross: 4.1, pair1: 7.0, f2l: 17.9, oll: 21.0, end: 24.6 }, { kind: "case", name: "T" }),
-    review("demo-review-2", 3, { start: 0.8, cross: 3.3, pair1: 6.1, pair2: 9.2, pair3: 12.0, f2l: 14.6, oll: 17.4, end: 21.1 }, { kind: "unknown" }),
-    review("demo-review-3", 1, { start: 1.0, cross: 3.6, pair1: 6.2, pair2: 8.9, pair3: 11.9, f2l: 14.2, oll: 17.1, end: 20.6 }, { kind: "case", name: "Jb" }),
+    review("demo-review-1", 6, { start: 1.2, cross: 4.1, pair1: 7.0, f2l: 17.9, oll: 21.0, end: 24.6 }, { kind: "case", id: "OLL-27" }, { kind: "case", id: "PLL-T" }),
+    review("demo-review-2", 3, { start: 0.8, cross: 3.3, pair1: 6.1, pair2: 9.2, pair3: 12.0, f2l: 14.6, oll: 17.4, end: 21.1 }, { kind: "case", id: "OLL-45" }, { kind: "unknown" }),
+    review("demo-review-3", 1, { start: 1.0, cross: 3.6, pair1: 6.2, pair2: 8.9, pair3: 11.9, f2l: 14.2, oll: 17.1, end: 20.6 }, { kind: "unknown" }, { kind: "case", id: "PLL-Jb" }),
   ];
   const sessions: PracticeSession[] = [
-    { id: "demo-session-1", startedAt: now - 5 * day, origin: { kind: "manual" }, caseIds: ["T", "Jb", "Ua"] },
+    { id: "demo-session-1", startedAt: now - 5 * day, origin: { kind: "manual" }, caseIds: ["PLL-T", "PLL-Jb", "PLL-Ua"], mode: "timed" },
+    { id: "demo-session-2", startedAt: now - 4 * day, origin: { kind: "manual" }, caseIds: ["OLL-27", "OLL-26", "OLL-45"], mode: "timed" },
+    { id: "demo-session-3", startedAt: now - 2 * day, origin: { kind: "manual" }, caseIds: ["PLL-T", "PLL-Jb", "PLL-Ua", "PLL-Ub"], mode: "recognition" },
   ];
-  const t0 = now - 5 * day;
-  const mk = (i: number, caseId: string, algorithmId: string, ms: number, status: Attempt["status"]): Attempt => ({
-    id: `demo-attempt-${i}`,
-    sessionId: "demo-session-1",
-    caseId,
-    algorithmId,
-    durationMs: ms,
-    status,
-    timestamp: t0 + i * 40_000,
-  });
+  let i = 0;
+  const mk = (sessionId: string, t0: number, caseId: string, ms: number, status: Attempt["status"]): Attempt => {
+    const alg = getCase(caseId)!.algs[0]!;
+    i++;
+    return {
+      id: `demo-attempt-${i}`,
+      sessionId,
+      caseId,
+      algorithmId: algorithmKey(alg),
+      alg,
+      moves: moveCount(alg),
+      setup: null,
+      durationMs: ms,
+      status,
+      timestamp: t0 + i * 40_000,
+    };
+  };
+  const s1 = now - 5 * day;
+  const s2 = now - 4 * day;
   const attempts: Attempt[] = [
-    mk(1, "T", "pll-t-1", 2310, "success"),
-    mk(2, "Jb", "pll-jb-1", 2980, "mistake"),
-    mk(3, "Ua", "pll-ua-1", 1890, "success"),
-    mk(4, "Jb", "pll-jb-1", 2650, "success"),
-    mk(5, "T", "pll-t-1", 2120, "success"),
-    mk(6, "Jb", "pll-jb-1", 3120, "mistake"),
-    mk(7, "Ua", "pll-ua-1", 2040, "success"),
-    mk(8, "T", "pll-t-1", 2260, "success"),
+    mk("demo-session-1", s1, "PLL-T", 2310, "success"),
+    mk("demo-session-1", s1, "PLL-Jb", 2980, "mistake"),
+    mk("demo-session-1", s1, "PLL-Ua", 1890, "success"),
+    mk("demo-session-1", s1, "PLL-Jb", 2650, "success"),
+    mk("demo-session-1", s1, "PLL-T", 2120, "success"),
+    mk("demo-session-1", s1, "PLL-Jb", 3120, "mistake"),
+    mk("demo-session-1", s1, "PLL-Ua", 2040, "success"),
+    mk("demo-session-1", s1, "PLL-T", 2260, "success"),
+    mk("demo-session-2", s2, "OLL-27", 1420, "success"),
+    mk("demo-session-2", s2, "OLL-45", 1180, "success"),
+    mk("demo-session-2", s2, "OLL-26", 1710, "success"),
+    mk("demo-session-2", s2, "OLL-27", 1350, "success"),
+    mk("demo-session-2", s2, "OLL-26", 1980, "mistake"),
+    mk("demo-session-2", s2, "OLL-45", 1090, "success"),
   ];
-  return { ...emptyData(), reviews, sessions, attempts, activeReviewId: "demo-review-3" };
+  const s3 = now - 2 * day;
+  const rec = (n: number, caseId: string, answerId: string, ms: number): RecognitionAttempt => ({
+    id: `demo-recognition-${n}`,
+    sessionId: "demo-session-3",
+    caseId,
+    answerId,
+    correct: caseId === answerId,
+    durationMs: ms,
+    timestamp: s3 + n * 15_000,
+  });
+  const recognition: RecognitionAttempt[] = [
+    rec(1, "PLL-T", "PLL-T", 1240),
+    rec(2, "PLL-Jb", "PLL-T", 1870),
+    rec(3, "PLL-Ua", "PLL-Ua", 1510),
+    rec(4, "PLL-Ub", "PLL-Ua", 2050),
+    rec(5, "PLL-Jb", "PLL-Jb", 1630),
+    rec(6, "PLL-Ub", "PLL-Ub", 1720),
+  ];
+  return {
+    ...emptyData(),
+    reviews,
+    sessions,
+    attempts,
+    recognition,
+    statuses: { "PLL-T": "finished", "PLL-Jb": "learning", "PLL-Ua": "learning", "OLL-27": "finished", "OLL-26": "learning", "OLL-45": "finished" },
+    activeReviewId: "demo-review-3",
+  };
 }

@@ -12,7 +12,8 @@ function review(over: Partial<SolveReview> & { id: string }): SolveReview {
     video: { name: "solve.mp4", size: 1, lastModified: 1, type: "video/mp4", durationSec: 30 },
     markers: { start: 1, cross: 3.5, f2l: 13, oll: 15.5, end: 18 },
     skips: { oll: false, pll: false },
-    pll: { kind: "case", name: "Jb" },
+    oll: { kind: "unknown" },
+    pll: { kind: "case", id: "PLL-Jb" },
     confirmedAt: T0,
     sample: false,
     ...over,
@@ -22,7 +23,7 @@ function review(over: Partial<SolveReview> & { id: string }): SolveReview {
 let n = 0;
 function attempt(caseId: string, ms: number, status: Attempt["status"], t = T0 + DAY + n * 1000): Attempt {
   n++;
-  return { id: `a${n}`, sessionId: "s1", caseId, algorithmId: `pll-${caseId.toLowerCase()}-1`, durationMs: ms, status, timestamp: t };
+  return { id: `a${n}`, sessionId: "s1", caseId: `PLL-${caseId}`, algorithmId: `alg-${caseId}`, alg: "R", moves: 10, setup: null, durationMs: ms, status, timestamp: t };
 }
 
 const primary = (reviews: SolveReview[], attempts: Attempt[] = []) => recommend(reviews, attempts).recommendations[0]!;
@@ -46,8 +47,8 @@ describe("rule-based coaching", () => {
 
   it("a manually identified PLL case in a single solve opens that drill, tentatively", () => {
     const r = primary([review({ id: "r1" })]);
-    expect(r.ruleId).toBe("practise-solve-pll");
-    expect(r.action).toMatchObject({ kind: "drill", caseIds: ["Jb"] });
+    expect(r.ruleId).toBe("practise-solve-case");
+    expect(r.action).toMatchObject({ kind: "drill", caseIds: ["PLL-Jb"] });
     expect(r.confidence).toBe("tentative");
     expect(r.sampleCount).toBe(1);
     expect(r.observations[0]).toMatchObject({ ref: { kind: "review", reviewId: "r1" } });
@@ -62,10 +63,25 @@ describe("rule-based coaching", () => {
     expect(r.action).toMatchObject({ kind: "review-interval", from: "oll", to: "end" });
   });
 
-  it("a case without a drill produces a note, never a substitute drill", () => {
-    const res = recommend([review({ id: "r1", pll: { kind: "case", name: "Aa" } })], []);
-    expect(res.notes.join(" ")).toMatch(/Aa perm.*no drill/);
-    expect(res.recommendations.every((r) => r.action.kind !== "drill")).toBe(true);
+  it("every PLL case now has a drill (e.g. Aa)", () => {
+    const r = primary([review({ id: "r1", pll: { kind: "case", id: "PLL-Aa" } })]);
+    expect(r.action).toMatchObject({ kind: "drill", caseIds: ["PLL-Aa"] });
+  });
+
+  it("an identified OLL case is suggested too, below the PLL case of the same solve", () => {
+    const res = recommend([review({ id: "r1", oll: { kind: "case", id: "OLL-27" } })], []);
+    const drills = res.recommendations.filter((r) => r.ruleId === "practise-solve-case");
+    expect(drills.map((d) => d.action)).toEqual([
+      expect.objectContaining({ caseIds: ["PLL-Jb"] }),
+      expect.objectContaining({ caseIds: ["OLL-27"] }),
+    ]);
+    expect(drills[1]!.observations[0]!.text).toContain("OLL stage 2.50 s"); // 15.5 − 13
+  });
+
+  it("no OLL drill is suggested when the OLL stage was skipped", () => {
+    const r = review({ id: "r1", oll: { kind: "case", id: "OLL-27" }, skips: { oll: true, pll: false }, markers: { start: 1, cross: 3.5, f2l: 13, end: 18 } });
+    const res = recommend([r], []);
+    expect(res.recommendations.some((x) => x.action.kind === "drill" && x.action.caseIds[0] === "OLL-27")).toBe(false);
   });
 
   it("a slow F2L in one solve links to the video interval instead of forcing PLL practice", () => {
@@ -78,7 +94,7 @@ describe("rule-based coaching", () => {
     expect(r.action).toMatchObject({ kind: "review-interval", reviewId: "r1", from: "pair1", to: "pair2" });
     expect(r.observations.map((o) => o.text).join(" ")).toMatch(/2 pair time\(s\) unknown/);
     // The PLL drill is still available as a lower-priority option.
-    expect(res.recommendations.some((x) => x.ruleId === "practise-solve-pll")).toBe(true);
+    expect(res.recommendations.some((x) => x.ruleId === "practise-solve-case")).toBe(true);
   });
 
   it("a pattern across several solves raises confidence", () => {
@@ -93,7 +109,7 @@ describe("rule-based coaching", () => {
     const attempts = [attempt("T", 2000, "success"), attempt("T", 2600, "mistake"), attempt("T", 2400, "mistake"), attempt("T", 2100, "success")];
     const r = primary([review({ id: "r1" })], attempts);
     expect(r.ruleId).toBe("repeated-mistakes");
-    expect(r.action).toMatchObject({ kind: "drill", caseIds: ["T"] });
+    expect(r.action).toMatchObject({ kind: "drill", caseIds: ["PLL-T"] });
     expect(r.sampleCount).toBe(4);
     expect(r.observations[0]!.ref).toEqual({ kind: "attempts", attemptIds: attempts.map((a) => a.id) });
     expect(r.caveat).toMatch(/self-reported/);
@@ -121,7 +137,7 @@ describe("rule-based coaching", () => {
 
   it("after enough practice, reminds the user to review another full solve without promising causation", () => {
     const attempts = Array.from({ length: RULES.recordAnotherAfter }, () => attempt("Ua", 1900, "success"));
-    const res = recommend([review({ id: "r1", pll: { kind: "case", name: "Ua" } })], attempts);
+    const res = recommend([review({ id: "r1", pll: { kind: "case", id: "PLL-Ua" } })], attempts);
     const ra = res.recommendations.find((r) => r.ruleId === "record-another-solve")!;
     expect(ra.action.kind).toBe("record-solve");
     expect(ra.explanation).toMatch(/can't show that practice caused/);
@@ -130,9 +146,9 @@ describe("rule-based coaching", () => {
   });
 
   it("only uses the latest review for single-solve suggestions", () => {
-    const old = review({ id: "old", pll: { kind: "case", name: "T" }, createdAt: T0 - DAY });
-    const r = primary([old, review({ id: "new", pll: { kind: "case", name: "Z" } })]);
-    expect(r.action).toMatchObject({ kind: "drill", caseIds: ["Z"] });
+    const old = review({ id: "old", pll: { kind: "case", id: "PLL-T" }, createdAt: T0 - DAY });
+    const r = primary([old, review({ id: "new", pll: { kind: "case", id: "PLL-Z" } })]);
+    expect(r.action).toMatchObject({ kind: "drill", caseIds: ["PLL-Z"] });
   });
 
   it("every observation references a stored record", () => {

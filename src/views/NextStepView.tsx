@@ -22,8 +22,9 @@ function runAction(action: CoachAction, rec: Recommendation, startSession: Retur
       startSession(
         { kind: "recommendation", ruleId: rec.ruleId, reviewId: reviewId && reviewId.kind === "review" ? reviewId.reviewId : null },
         action.caseIds,
+        "timed",
       );
-      navigate("train", { cases: action.caseIds.join(","), from: rec.ruleId });
+      navigate("train", { set: action.caseIds[0]?.startsWith("OLL-") ? "OLL" : "PLL", cases: action.caseIds.join(","), from: rec.ruleId, go: "1" });
       return;
     }
     case "review-interval":
@@ -113,7 +114,7 @@ export function NextStepView() {
                   Try demo data
                 </button>
                 <button type="button" className="btn btn-ghost" onClick={() => navigate("train")}>
-                  Open the PLL trainer
+                  Open the trainer
                 </button>
               </div>
             </div>

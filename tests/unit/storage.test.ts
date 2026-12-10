@@ -32,13 +32,34 @@ const sample = (): AppData => ({
       video: { name: "a.mp4", size: 10, lastModified: 3, type: "video/mp4", durationSec: 12.5 },
       markers: { start: 1, cross: 2 },
       skips: { oll: false, pll: false },
+      oll: { kind: "case", id: "OLL-27" },
       pll: { kind: "unknown" },
       confirmedAt: null,
       sample: false,
     },
   ],
-  sessions: [{ id: "s1", startedAt: 5, origin: { kind: "manual" }, caseIds: ["T"] }],
-  attempts: [{ id: "a1", sessionId: "s1", caseId: "T", algorithmId: "pll-t-1", durationMs: 2100, status: "success", timestamp: 6 }],
+  sessions: [
+    { id: "s1", startedAt: 5, origin: { kind: "manual" }, caseIds: ["PLL-T"], mode: "timed" },
+    { id: "s2", startedAt: 7, origin: { kind: "manual" }, caseIds: ["PLL-T", "PLL-Jb"], mode: "recognition" },
+  ],
+  attempts: [
+    {
+      id: "a1",
+      sessionId: "s1",
+      caseId: "PLL-T",
+      algorithmId: "R U R' U' R' F R2 U' R' U' R U R' F'",
+      alg: "R U R' U' R' F R2 U' R' U' R U R' F'",
+      moves: 14,
+      setup: "F2 U' F2 D R2 B2 U B2 D' R2",
+      durationMs: 2100,
+      status: "success",
+      timestamp: 6,
+    },
+  ],
+  recognition: [{ id: "q1", sessionId: "s2", caseId: "PLL-Jb", answerId: "PLL-T", correct: false, durationMs: 1800, timestamp: 8 }],
+  algChoices: { "PLL-Jb": { alg: "R U2 R' U' R U2 L' U R' U' L", source: "alternative", updatedAt: 9 } },
+  customAlgs: { "OLL-27": ["y' R' U2 R U R' U R"] },
+  statuses: { "PLL-T": "finished", "OLL-27": "learning" },
   activeReviewId: "r1",
   activeSessionId: "s1",
 });
@@ -97,26 +118,76 @@ describe("versioned storage", () => {
     const store = new MemoryStore();
     const d = sample() as unknown as Record<string, unknown[]>;
     d.reviews!.push({ id: "bad", markers: { start: "x" } });
-    d.attempts!.push({ id: "a2", sessionId: "missing-session", caseId: "T", algorithmId: "x", durationMs: 1, status: "success", timestamp: 1 });
-    d.attempts!.push({ id: "a3", sessionId: "s1", caseId: "T", algorithmId: "x", durationMs: -5, status: "success", timestamp: 1 });
+    const ok = { alg: "R", moves: 1, setup: null, algorithmId: "x", status: "success", timestamp: 1 };
+    d.attempts!.push({ ...ok, id: "a2", sessionId: "missing-session", caseId: "PLL-T", durationMs: 1 });
+    d.attempts!.push({ ...ok, id: "a3", sessionId: "s1", caseId: "PLL-T", durationMs: -5 });
+    d.attempts!.push({ ...ok, id: "a4", sessionId: "s1", caseId: "PLL-Q", durationMs: 5 }); // unknown case
     d.sessions!.push("nonsense");
+    const maps = d as unknown as Record<string, Record<string, unknown>>;
+    maps.statuses!["OLL-99"] = "learning"; // unknown case
+    maps.statuses!["PLL-H"] = "mastered"; // unknown status
+    maps.algChoices!["PLL-H"] = { alg: "M2 U M2 U2 M2 U M2", source: "magic", updatedAt: 1 };
     store.setItem(USER_KEY, JSON.stringify(d));
     const res = loadData(store, "user");
-    expect(res.status).toEqual({ kind: "repaired", dropped: 4 });
+    expect(res.status).toEqual({ kind: "repaired", dropped: 8 });
+    expect(res.data.statuses).toEqual(sample().statuses);
+    expect(res.data.algChoices).toEqual(sample().algChoices);
     expect(res.data.reviews.map((r) => r.id)).toEqual(["r1"]);
     expect(res.data.attempts.map((a) => a.id)).toEqual(["a1"]);
   });
 
-  it("rejects unknown marker names and PLL labels", () => {
+  it("rejects unknown marker names and case labels", () => {
     const store = new MemoryStore();
     const d = sample();
     (d.reviews[0]!.markers as Record<string, number>).bogus = 3;
     store.setItem(USER_KEY, JSON.stringify(d));
     expect(loadData(store, "user").data.reviews).toEqual([]);
     const d2 = sample();
-    (d2.reviews[0] as unknown as { pll: unknown }).pll = { kind: "case", name: "Q" };
+    (d2.reviews[0] as unknown as { pll: unknown }).pll = { kind: "case", id: "PLL-Q" };
     store.setItem(USER_KEY, JSON.stringify(d2));
     expect(loadData(store, "user").data.reviews).toEqual([]);
+    const d3 = sample();
+    (d3.reviews[0] as unknown as { oll: unknown }).oll = { kind: "case", id: "PLL-T" }; // a PLL id in the OLL slot
+    store.setItem(USER_KEY, JSON.stringify(d3));
+    expect(loadData(store, "user").data.reviews).toEqual([]);
+  });
+
+  it("migrates v1 data (six-case PLL trainer) and keeps a backup of the original", () => {
+    const store = new MemoryStore();
+    const v1 = {
+      version: 1,
+      reviews: [
+        {
+          id: "r1", createdAt: 1, updatedAt: 2, video: null, markers: { start: 1, cross: 2 },
+          skips: { oll: false, pll: false }, pll: { kind: "case", name: "Jb" }, confirmedAt: null, sample: false,
+        },
+      ],
+      sessions: [{ id: "s1", startedAt: 5, origin: { kind: "manual" }, caseIds: ["T", "Jb"] }],
+      attempts: [
+        { id: "a1", sessionId: "s1", caseId: "Jb", algorithmId: "pll-jb-1", durationMs: 2500, status: "success", timestamp: 6 },
+        { id: "a2", sessionId: "s1", caseId: "T", algorithmId: "pll-t-1", durationMs: 2100, status: "mistake", timestamp: 7 },
+      ],
+      activeReviewId: "r1",
+      activeSessionId: "s1",
+    };
+    const raw = JSON.stringify(v1);
+    store.setItem(USER_KEY, raw);
+    const res = loadData(store, "user", 77);
+    expect(res.status).toEqual({ kind: "migrated", from: 1 });
+    expect(store.getItem(`${USER_KEY}:v1-backup-77`)).toBe(raw);
+    expect(res.data.version).toBe(2);
+    expect(res.data.reviews[0]!.pll).toEqual({ kind: "case", id: "PLL-Jb" });
+    expect(res.data.reviews[0]!.oll).toEqual({ kind: "unknown" });
+    expect(res.data.sessions[0]).toMatchObject({ caseIds: ["PLL-T", "PLL-Jb"], mode: "timed" });
+    const jb = res.data.attempts.find((a) => a.id === "a1")!;
+    // The v1 Jb ended with an extra U'; it groups with today's Jb (AUFs don't change the algorithm).
+    expect(jb).toMatchObject({ caseId: "PLL-Jb", alg: "R U R' F' R U R' U' R' F R2 U' R' U'", moves: 14, setup: null });
+    expect(jb.algorithmId).toBe("R U R' F' R U R' U' R' F R2 U' R'");
+    expect(res.data.attempts.find((a) => a.id === "a2")).toMatchObject({ caseId: "PLL-T", moves: 14 });
+    expect(res.data.activeSessionId).toBe("s1");
+    // Saved again, it loads as current-version data.
+    saveData(store, "user", res.data);
+    expect(loadData(store, "user").status).toEqual({ kind: "ok" });
   });
 
   it("clears dangling active ids", () => {

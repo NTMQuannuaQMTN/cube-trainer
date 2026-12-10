@@ -1,11 +1,15 @@
 import { BOUNDARY_ORDER, type BoundaryId, type Markers } from "../review/markers";
-import { ALL_PLL_NAMES, type PllLabel } from "../training/pll";
+import { algorithmKey, moveCount } from "../training/algorithms";
+import { getCase, type CaseLabel, type CaseSet } from "../training/cases";
 import {
   CURRENT_VERSION,
   emptyData,
+  type AlgChoice,
   type AppData,
   type Attempt,
+  type LearningStatus,
   type PracticeSession,
+  type RecognitionAttempt,
   type SolveReview,
 } from "./model";
 
@@ -33,6 +37,7 @@ export type LoadStatus =
   | { kind: "empty" }
   | { kind: "ok" }
   | { kind: "repaired"; dropped: number }
+  | { kind: "migrated"; from: number }
   | { kind: "corrupt"; backupKey: string | null }
   | { kind: "newer-version"; version: number }
   | { kind: "unavailable" };
@@ -60,10 +65,10 @@ function parseMarkers(v: unknown): Markers | null {
   return out;
 }
 
-function parsePll(v: unknown): PllLabel | null {
+function parseLabel(v: unknown, set: CaseSet): CaseLabel | null {
   if (!isObj(v)) return null;
   if (v.kind === "unknown" || v.kind === "skip") return { kind: v.kind };
-  if (v.kind === "case" && typeof v.name === "string" && ALL_PLL_NAMES.includes(v.name)) return { kind: "case", name: v.name };
+  if (v.kind === "case" && typeof v.id === "string" && getCase(v.id)?.set === set) return { kind: "case", id: v.id };
   return null;
 }
 
@@ -77,9 +82,10 @@ function parseReview(v: unknown): SolveReview | null {
     video = { name: m.name, size: m.size, lastModified: m.lastModified, type: m.type, durationSec: (m.durationSec as number | null) ?? null };
   }
   const markers = parseMarkers(v.markers);
-  const pll = parsePll(v.pll);
+  const pll = parseLabel(v.pll, "PLL");
+  const oll = parseLabel(v.oll, "OLL");
   const skips = v.skips;
-  if (!markers || !pll || !isObj(skips) || typeof skips.oll !== "boolean" || typeof skips.pll !== "boolean") return null;
+  if (!markers || !pll || !oll || !isObj(skips) || typeof skips.oll !== "boolean" || typeof skips.pll !== "boolean") return null;
   if (v.confirmedAt !== null && !isNum(v.confirmedAt)) return null;
   return {
     id: v.id,
@@ -88,6 +94,7 @@ function parseReview(v: unknown): SolveReview | null {
     video,
     markers,
     skips: { oll: skips.oll, pll: skips.pll },
+    oll,
     pll,
     confirmedAt: (v.confirmedAt as number | null) ?? null,
     sample: v.sample === true,
@@ -103,23 +110,57 @@ function parseSession(v: unknown): PracticeSession | null {
     origin = { kind: "recommendation", ruleId: o.ruleId, reviewId: (o.reviewId as string | null) ?? null };
   else return null;
   if (!v.caseIds.every(isStr)) return null;
-  return { id: v.id, startedAt: v.startedAt, origin, caseIds: v.caseIds as string[] };
+  if (v.mode !== "timed" && v.mode !== "recognition") return null;
+  return { id: v.id, startedAt: v.startedAt, origin, caseIds: v.caseIds as string[], mode: v.mode };
 }
 
 function parseAttempt(v: unknown): Attempt | null {
-  if (!isObj(v) || !isStr(v.id) || !isStr(v.sessionId) || !isStr(v.caseId) || !isStr(v.algorithmId)) return null;
-  if (!isNum(v.durationMs) || v.durationMs < 0 || !isNum(v.timestamp)) return null;
+  if (!isObj(v) || !isStr(v.id) || !isStr(v.sessionId) || !isStr(v.caseId) || !isStr(v.algorithmId) || !isStr(v.alg)) return null;
+  if (!getCase(v.caseId)) return null;
+  if (!isNum(v.durationMs) || v.durationMs < 0 || !isNum(v.timestamp) || !isNum(v.moves) || v.moves < 0) return null;
   if (v.status !== "success" && v.status !== "mistake") return null;
+  if (v.setup !== null && typeof v.setup !== "string") return null;
   return {
     id: v.id,
     sessionId: v.sessionId,
     caseId: v.caseId,
     algorithmId: v.algorithmId,
+    alg: v.alg,
+    moves: v.moves,
+    setup: (v.setup as string | null) ?? null,
     durationMs: v.durationMs,
     status: v.status,
     timestamp: v.timestamp,
   };
 }
+
+function parseRecognition(v: unknown): RecognitionAttempt | null {
+  if (!isObj(v) || !isStr(v.id) || !isStr(v.sessionId) || !isStr(v.caseId) || !isStr(v.answerId)) return null;
+  if (!getCase(v.caseId) || typeof v.correct !== "boolean") return null;
+  if (!isNum(v.durationMs) || v.durationMs < 0 || !isNum(v.timestamp)) return null;
+  return { id: v.id, sessionId: v.sessionId, caseId: v.caseId, answerId: v.answerId, correct: v.correct, durationMs: v.durationMs, timestamp: v.timestamp };
+}
+
+/** Parse a per-case record map, dropping entries for unknown cases or with bad values. */
+function parseCaseMap<T>(v: unknown, parse: (x: unknown) => T | null): { map: Record<string, T>; dropped: number } {
+  if (!isObj(v)) return { map: {}, dropped: v === undefined ? 0 : 1 };
+  const map: Record<string, T> = {};
+  let dropped = 0;
+  for (const [k, x] of Object.entries(v)) {
+    const p = getCase(k) ? parse(x) : null;
+    if (p === null) dropped++;
+    else map[k] = p;
+  }
+  return { map, dropped };
+}
+
+const parseChoice = (x: unknown): AlgChoice | null =>
+  isObj(x) && isStr(x.alg) && (x.source === "main" || x.source === "alternative" || x.source === "custom") && isNum(x.updatedAt)
+    ? { alg: x.alg, source: x.source, updatedAt: x.updatedAt }
+    : null;
+const parseCustom = (x: unknown): string[] | null => (Array.isArray(x) && x.every(isStr) ? (x as string[]) : null);
+const parseStatus = (x: unknown): LearningStatus | null =>
+  x === "unlearned" || x === "learning" || x === "finished" ? x : null;
 
 function parseList<T>(v: unknown, parse: (x: unknown) => T | null): { items: T[]; dropped: number } {
   if (!Array.isArray(v)) return { items: [], dropped: v === undefined ? 0 : 1 };
@@ -133,12 +174,43 @@ function parseList<T>(v: unknown, parse: (x: unknown) => T | null): { items: T[]
   return { items, dropped };
 }
 
+/** Algorithms used by the v1 trainer (six PLL cases), keyed by their v1 algorithm id. */
+const V1_ALGS: Record<string, string> = {
+  "pll-t-1": "R U R' U' R' F R2 U' R' U' R U R' F'",
+  "pll-jb-1": "R U R' F' R U R' U' R' F R2 U' R' U'",
+  "pll-ua-1": "R U' R U R U R U' R' U' R2",
+  "pll-ub-1": "R2 U R U R' U' R' U' R' U R'",
+  "pll-h-1": "M2 U M2 U2 M2 U M2",
+  "pll-z-1": "M' U M2 U M2 U M' U2 M2 U'",
+};
+const V1_CASE_ALG: Record<string, string> = { T: "pll-t-1", Jb: "pll-jb-1", Ua: "pll-ua-1", Ub: "pll-ub-1", H: "pll-h-1", Z: "pll-z-1" };
+
 /**
- * Migrations from older payload versions to CURRENT_VERSION. Version 1 is
- * the first release, so this table is empty; it exists so a v2 can add
- * `1: (old) => upgraded` without changing load().
+ * Migrations from older payload versions to CURRENT_VERSION. Each takes the
+ * raw object of version n and returns version n + 1. Entries it can't make
+ * sense of are passed through unchanged and later dropped (and counted) by
+ * the parsers, so nothing breaks loading.
  */
-const MIGRATIONS: Record<number, (old: Record<string, unknown>) => Record<string, unknown>> = {};
+export const MIGRATIONS: Record<number, (old: Record<string, unknown>) => Record<string, unknown>> = {
+  1: (old) => {
+    const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+    const reviews = arr(old.reviews).map((r) => {
+      if (!isObj(r)) return r;
+      const pll = isObj(r.pll) && r.pll.kind === "case" && typeof r.pll.name === "string" ? { kind: "case", id: `PLL-${r.pll.name}` } : r.pll;
+      return { ...r, pll, oll: { kind: "unknown" } };
+    });
+    const sessions = arr(old.sessions).map((s) =>
+      isObj(s) ? { ...s, caseIds: arr(s.caseIds).map((id) => `PLL-${String(id)}`), mode: "timed" } : s,
+    );
+    const attempts = arr(old.attempts).map((a) => {
+      if (!isObj(a) || typeof a.caseId !== "string") return a;
+      const alg = V1_ALGS[String(a.algorithmId)] ?? V1_ALGS[V1_CASE_ALG[a.caseId] ?? ""];
+      if (!alg) return { ...a, caseId: `PLL-${a.caseId}` }; // unknown algorithm: dropped by the parser
+      return { ...a, caseId: `PLL-${a.caseId}`, alg, algorithmId: algorithmKey(alg), moves: moveCount(alg), setup: null };
+    });
+    return { ...old, version: 2, reviews, sessions, attempts, recognition: [], algChoices: {}, customAlgs: {}, statuses: {} };
+  },
+};
 
 export function parseData(raw: string): LoadResult {
   let json: unknown;
@@ -154,6 +226,7 @@ export function parseData(raw: string): LoadResult {
   if (json.version > CURRENT_VERSION) {
     return { data: emptyData(), status: { kind: "newer-version", version: json.version }, writable: false };
   }
+  const fromVersion = json.version;
   for (let v = json.version; v < CURRENT_VERSION; v++) {
     const migrate = MIGRATIONS[v];
     if (!migrate) return { data: emptyData(), status: { kind: "corrupt", backupKey: null }, writable: true };
@@ -162,21 +235,33 @@ export function parseData(raw: string): LoadResult {
   const reviews = parseList(obj.reviews, parseReview);
   const sessions = parseList(obj.sessions, parseSession);
   const attempts = parseList(obj.attempts, parseAttempt);
+  const recognition = parseList(obj.recognition, parseRecognition);
+  const algChoices = parseCaseMap(obj.algChoices, parseChoice);
+  const customAlgs = parseCaseMap(obj.customAlgs, parseCustom);
+  const statuses = parseCaseMap(obj.statuses, parseStatus);
   // Attempts must belong to a known session.
   const sessionIds = new Set(sessions.items.map((s) => s.id));
-  const orphanAttempts = attempts.items.filter((a) => !sessionIds.has(a.sessionId)).length;
+  const orphanAttempts =
+    attempts.items.filter((a) => !sessionIds.has(a.sessionId)).length + recognition.items.filter((a) => !sessionIds.has(a.sessionId)).length;
   const data: AppData = {
     version: CURRENT_VERSION,
     reviews: reviews.items,
     sessions: sessions.items,
     attempts: attempts.items.filter((a) => sessionIds.has(a.sessionId)),
+    recognition: recognition.items.filter((a) => sessionIds.has(a.sessionId)),
+    algChoices: algChoices.map,
+    customAlgs: customAlgs.map,
+    statuses: statuses.map,
     activeReviewId:
       typeof obj.activeReviewId === "string" && reviews.items.some((r) => r.id === obj.activeReviewId) ? obj.activeReviewId : null,
     activeSessionId:
       typeof obj.activeSessionId === "string" && sessionIds.has(obj.activeSessionId) ? obj.activeSessionId : null,
   };
-  const dropped = reviews.dropped + sessions.dropped + attempts.dropped + orphanAttempts;
-  return { data, status: dropped ? { kind: "repaired", dropped } : { kind: "ok" }, writable: true };
+  const dropped =
+    reviews.dropped + sessions.dropped + attempts.dropped + recognition.dropped + algChoices.dropped + customAlgs.dropped + statuses.dropped + orphanAttempts;
+  if (dropped) return { data, status: { kind: "repaired", dropped }, writable: true };
+  if (fromVersion < CURRENT_VERSION) return { data, status: { kind: "migrated", from: fromVersion }, writable: true };
+  return { data, status: { kind: "ok" }, writable: true };
 }
 
 export function loadData(store: KeyValueStore | null, set: DataSet, now = Date.now()): LoadResult {
@@ -190,6 +275,14 @@ export function loadData(store: KeyValueStore | null, set: DataSet, now = Date.n
   }
   if (raw === null) return { data: emptyData(), status: { kind: "empty" }, writable: true };
   const result = parseData(raw);
+  if (result.status.kind === "migrated") {
+    // Keep the pre-upgrade payload so an upgrade can never lose data.
+    try {
+      store.setItem(`${key}:v${result.status.from}-backup-${now}`, raw);
+    } catch {
+      return { ...result, writable: false };
+    }
+  }
   if (result.status.kind === "corrupt") {
     // Keep the unreadable payload so nothing is silently destroyed.
     const backupKey = `${key}:unreadable-${now}`;

@@ -13,8 +13,8 @@
 export type Face = "U" | "D" | "R" | "L" | "F" | "B";
 export const FACES: readonly Face[] = ["U", "D", "R", "L", "F", "B"];
 
-type Vec = readonly [number, number, number];
-type Axis = 0 | 1 | 2;
+export type Vec = readonly [number, number, number];
+export type Axis = 0 | 1 | 2;
 
 interface Sticker {
   readonly pos: Vec;
@@ -27,7 +27,7 @@ export interface CubeState {
   readonly stickers: readonly Sticker[];
 }
 
-const FACE_NORMALS: Record<Face, Vec> = {
+export const FACE_NORMALS: Record<Face, Vec> = {
   U: [0, 1, 0],
   D: [0, -1, 0],
   R: [1, 0, 0],
@@ -60,7 +60,7 @@ export function solvedCube(): CubeState {
 }
 
 /** Rotate v by quarterTurns × 90° counter-clockwise (right-hand rule) about axis. */
-function rotate(v: Vec, axis: Axis, quarterTurns: number): Vec {
+export function rotate(v: Vec, axis: Axis, quarterTurns: number): Vec {
   let [x, y, z] = v;
   const q = ((quarterTurns % 4) + 4) % 4;
   for (let i = 0; i < q; i++) {
@@ -71,7 +71,7 @@ function rotate(v: Vec, axis: Axis, quarterTurns: number): Vec {
   return [x + 0, y + 0, z + 0];
 }
 
-interface MoveDef {
+export interface MoveDef {
   axis: Axis;
   /** Layers (coordinate values on the axis) affected. */
   layers: readonly number[];
@@ -79,7 +79,7 @@ interface MoveDef {
   dir: 1 | -1;
 }
 
-const MOVE_DEFS: Record<string, MoveDef> = {
+export const MOVE_DEFS: Record<string, MoveDef> = {
   R: { axis: 0, layers: [1], dir: -1 },
   L: { axis: 0, layers: [-1], dir: 1 },
   M: { axis: 0, layers: [0], dir: 1 },

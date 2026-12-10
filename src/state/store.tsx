@@ -1,6 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { buildDemoData } from "../storage/demo";
-import { emptyData, newId, type AppData, type Attempt, type PracticeSession, type SessionOrigin } from "../storage/model";
+import {
+  emptyData,
+  newId,
+  type AlgChoice,
+  type AppData,
+  type Attempt,
+  type LearningStatus,
+  type PracticeSession,
+  type RecognitionAttempt,
+  type SessionOrigin,
+  type TrainMode,
+} from "../storage/model";
 import {
   getBrowserStore,
   loadData,
@@ -21,8 +32,13 @@ interface StoreValue {
   enterDemo: () => void;
   exitDemo: () => void;
   resetAll: () => void;
-  startSession: (origin: SessionOrigin, caseIds: string[]) => string;
+  startSession: (origin: SessionOrigin, caseIds: string[], mode: TrainMode) => string;
   recordAttempt: (a: Omit<Attempt, "id" | "sessionId" | "timestamp">, sessionCases: string[]) => Attempt;
+  recordRecognition: (a: Omit<RecognitionAttempt, "id" | "sessionId" | "timestamp">, sessionCases: string[]) => RecognitionAttempt;
+  setAlgChoice: (caseId: string, choice: Omit<AlgChoice, "updatedAt"> | null) => void;
+  addCustomAlg: (caseId: string, alg: string) => void;
+  removeCustomAlg: (caseId: string, alg: string) => void;
+  setStatus: (caseIds: string[], status: LearningStatus) => void;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -87,39 +103,106 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [browserStore]);
 
   const startSession = useCallback(
-    (origin: SessionOrigin, caseIds: string[]) => {
-      const session: PracticeSession = { id: newId("session"), startedAt: Date.now(), origin, caseIds };
+    (origin: SessionOrigin, caseIds: string[], mode: TrainMode) => {
+      const session: PracticeSession = { id: newId("session"), startedAt: Date.now(), origin, caseIds, mode };
       update((d) => ({ ...d, sessions: [...d.sessions, session], activeSessionId: session.id }));
       return session.id;
     },
     [update],
   );
 
+  /** The active session if it is recent and in the same mode; otherwise a new one (returned for adding). */
+  const sessionFor = useCallback((mode: TrainMode, sessionCases: string[], now: number) => {
+    const d = dataRef.current;
+    const current = d.sessions.find((s) => s.id === d.activeSessionId) ?? null;
+    const lastActivity = current
+      ? Math.max(
+          current.startedAt,
+          ...d.attempts.filter((x) => x.sessionId === current.id).map((x) => x.timestamp),
+          ...d.recognition.filter((x) => x.sessionId === current.id).map((x) => x.timestamp),
+        )
+      : 0;
+    if (current && current.mode === mode && now - lastActivity <= SESSION_IDLE_MS) return { sessionId: current.id, created: null };
+    const created: PracticeSession = { id: newId("session"), startedAt: now, origin: { kind: "manual" }, caseIds: sessionCases, mode };
+    return { sessionId: created.id, created };
+  }, []);
+
   const recordAttempt = useCallback(
     (a: Omit<Attempt, "id" | "sessionId" | "timestamp">, sessionCases: string[]) => {
       const now = Date.now();
-      const d = dataRef.current;
-      let newSession: PracticeSession | null = null;
-      let sessionId = d.activeSessionId;
-      const lastActivity = sessionId
-        ? Math.max(
-            d.sessions.find((s) => s.id === sessionId)?.startedAt ?? 0,
-            ...d.attempts.filter((x) => x.sessionId === sessionId).map((x) => x.timestamp),
-          )
-        : 0;
-      if (!sessionId || now - lastActivity > SESSION_IDLE_MS) {
-        newSession = { id: newId("session"), startedAt: now, origin: { kind: "manual" }, caseIds: sessionCases };
-        sessionId = newSession.id;
-      }
+      const { sessionId, created } = sessionFor("timed", sessionCases, now);
       const attempt: Attempt = { ...a, id: newId("attempt"), sessionId, timestamp: now };
       update((cur) => ({
         ...cur,
-        sessions: newSession ? [...cur.sessions, newSession] : cur.sessions,
+        sessions: created ? [...cur.sessions, created] : cur.sessions,
         activeSessionId: sessionId,
         attempts: [...cur.attempts, attempt],
       }));
       return attempt;
     },
+    [update, sessionFor],
+  );
+
+  const recordRecognition = useCallback(
+    (a: Omit<RecognitionAttempt, "id" | "sessionId" | "timestamp">, sessionCases: string[]) => {
+      const now = Date.now();
+      const { sessionId, created } = sessionFor("recognition", sessionCases, now);
+      const rec: RecognitionAttempt = { ...a, id: newId("recognition"), sessionId, timestamp: now };
+      update((cur) => ({
+        ...cur,
+        sessions: created ? [...cur.sessions, created] : cur.sessions,
+        activeSessionId: sessionId,
+        recognition: [...cur.recognition, rec],
+      }));
+      return rec;
+    },
+    [update, sessionFor],
+  );
+
+  const setAlgChoice = useCallback(
+    (caseId: string, choice: Omit<AlgChoice, "updatedAt"> | null) =>
+      update((d) => {
+        const algChoices = { ...d.algChoices };
+        if (choice) algChoices[caseId] = { ...choice, updatedAt: Date.now() };
+        else delete algChoices[caseId];
+        return { ...d, algChoices };
+      }),
+    [update],
+  );
+
+  const addCustomAlg = useCallback(
+    (caseId: string, alg: string) =>
+      update((d) => {
+        const list = d.customAlgs[caseId] ?? [];
+        return list.includes(alg) ? d : { ...d, customAlgs: { ...d.customAlgs, [caseId]: [...list, alg] } };
+      }),
+    [update],
+  );
+
+  const removeCustomAlg = useCallback(
+    (caseId: string, alg: string) =>
+      update((d) => {
+        const list = (d.customAlgs[caseId] ?? []).filter((x) => x !== alg);
+        const customAlgs = { ...d.customAlgs };
+        if (list.length) customAlgs[caseId] = list;
+        else delete customAlgs[caseId];
+        const algChoices = { ...d.algChoices };
+        if (algChoices[caseId]?.alg === alg) delete algChoices[caseId];
+        return { ...d, customAlgs, algChoices };
+      }),
+    [update],
+  );
+
+  const setStatus = useCallback(
+    (caseIds: string[], status: LearningStatus) =>
+      update((d) => {
+        const statuses = { ...d.statuses };
+        for (const id of caseIds) {
+          if (status === "unlearned") delete statuses[id];
+          else statuses[id] = status;
+        }
+        return { ...d, statuses };
+      }),
     [update],
   );
 
@@ -135,6 +218,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     resetAll,
     startSession,
     recordAttempt,
+    recordRecognition,
+    setAlgChoice,
+    addCustomAlg,
+    removeCustomAlg,
+    setStatus,
   };
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

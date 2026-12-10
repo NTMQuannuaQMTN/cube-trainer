@@ -117,9 +117,11 @@ test.describe("desktop journey", () => {
     await expect(row(page, "Total solve")).toContainText("7.10 s");
     await expect(page.getByText("Manually marked estimates")).toBeVisible();
 
-    // PLL case chosen manually.
-    await page.getByLabel("PLL case").selectOption("case:Jb");
+    // OLL and PLL cases chosen manually (grouped selectors).
+    await page.getByLabel("PLL case").selectOption("PLL-Jb");
+    await page.getByLabel("OLL case").selectOption("OLL-27");
     await expect(row(page, "PLL case")).toContainText("Jb perm");
+    await expect(row(page, "OLL case")).toContainText("OLL 27");
     await seekTo(page, 1.0);
     await shot(page, "02-review-annotated");
 
@@ -127,7 +129,7 @@ test.describe("desktop journey", () => {
     await page.getByTestId("confirm-review").click();
     await expect(page.getByRole("heading", { name: "Suggested next step", level: 1 })).toBeVisible();
     const primary = page.getByTestId("primary-rec");
-    await expect(primary).toHaveAttribute("data-rule", "practise-solve-pll");
+    await expect(primary).toHaveAttribute("data-rule", "practise-solve-case");
     await expect(primary).toContainText("Practise Jb perm");
     await expect(primary).toContainText("Tentative");
     await expect(primary).toContainText("PLL marked as Jb perm; PLL stage 1.80 s (manually marked)");
@@ -135,23 +137,32 @@ test.describe("desktop journey", () => {
     await expect(page.getByText("Rule-based coaching")).toBeVisible();
     await shot(page, "03-next-step");
 
-    // 5. Recommendation opens the drill with the case pre-selected.
+    // 5. Recommendation opens straight into training on that case.
     await page.getByTestId("primary-action").click();
-    await expect(page).toHaveURL(/#\/train\?cases=Jb&from=practise-solve-pll/);
-    await expect(page.getByTestId("current-case")).toHaveText("Jb perm");
-    await expect(page.getByTestId("chip-Jb")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("chip-T")).toHaveAttribute("aria-pressed", "false");
+    await expect(page).toHaveURL(/#\/train\?set=PLL&cases=PLL-Jb&from=practise-solve-case&go=1/);
+    await expect(page.getByTestId("training-summary")).toContainText("1 case: Jb");
     await expect(page.getByText("Opened from your suggested next step")).toBeVisible();
-    await expect(page.getByTestId("setup-moves")).toHaveText("U R U R2 F' R U R U' R' F R U' R'");
+    // The setup comes from the solver: face turns only, and not the algorithm reversed.
+    const setup = page.getByTestId("setup-moves");
+    await expect(setup).not.toContainText("Generating", { timeout: 15_000 });
+    const setupText = (await setup.textContent())!.trim();
+    expect(setupText).toMatch(/^([URFDLB]['2]? ?)+$/);
+    expect(setupText).not.toContain("R U R' F' R U R' U' R' F R2 U' R'"); // Jb itself
+    expect(setupText).not.toContain("R U2 R2 F' R U R U' R' F R U' R'"); // Jb reversed (with AUFs stripped)
+    // Case name and algorithm stay hidden until asked for.
     await expect(page.getByTestId("algorithm")).toBeHidden();
+    await expect(page.getByTestId("current-case")).toBeHidden();
     await shot(page, "04-trainer-ready");
 
     // Space on a focused button keeps native behaviour and does not start the timer.
-    await page.getByRole("button", { name: "Show algorithm" }).focus();
+    await page.getByTestId("toggle-hint").focus();
     await page.keyboard.press("Space");
     await expect(page.getByTestId("algorithm")).toBeVisible();
+    await expect(page.getByTestId("current-case")).toContainText("Jb perm");
+    await expect(page.getByTestId("algorithm")).toHaveText("R U R' F' R U R' U' R' F R2 U' R'");
     await expect(phase(page)).toHaveAttribute("data-phase", "idle");
-    await page.getByRole("button", { name: "Hide algorithm" }).click(); // mouse click moves focus to the timer
+    await shot(page, "04b-trainer-hint");
+    await page.getByTestId("toggle-hint").click(); // mouse click moves focus to the timer
     await expect(page.getByTestId("algorithm")).toBeHidden();
 
     // 6a. A successful timed attempt: hold → ready → release → stop.
@@ -178,6 +189,8 @@ test.describe("desktop journey", () => {
     await expect(phase(page)).toHaveAttribute("data-phase", "idle");
     await expect(page.getByTestId("attempt-list").locator("li")).toHaveCount(1);
     await expect(page.getByTestId("attempt-list")).toContainText("Successful");
+    await expect(page.getByTestId("attempt-list")).toContainText("TPS");
+    await expect(page.getByRole("status").filter({ hasText: /Saved: Jb perm .* TPS/ })).toBeVisible();
 
     // 6b. Releasing too early does not start.
     await page.keyboard.down("Space");
@@ -308,7 +321,7 @@ test.describe("desktop journey", () => {
     // Practising in demo mode writes to the demo store only.
     await page.getByRole("link", { name: /Next step/ }).click();
     await page.getByTestId("primary-action").click();
-    await expect(page.getByTestId("current-case")).toHaveText("Jb perm");
+    await expect(page.getByTestId("training-summary")).toContainText("1 case: Jb");
     await page.getByRole("button", { name: "Exit demo" }).first().click();
     await expect(page.getByText("Demo data", { exact: true })).toBeHidden();
     const user = await page.evaluate(() => localStorage.getItem("cubeTrainerPrototype:user"));
@@ -323,6 +336,119 @@ test.describe("desktop journey", () => {
     expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("cubeTrainerPrototype:")))).toEqual(
       expect.not.arrayContaining(["cubeTrainerPrototype:demo"]),
     );
+    net.assertLocalOnly();
+  });
+
+  test("choose cases with past data, train by group, recognition drill", async ({ page }) => {
+    const net = watchNetwork(page);
+    await page.goto("/#/train");
+    await expect(page.getByRole("heading", { name: "Trainer", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("start-training")).toBeDisabled();
+    // Select a whole group (edges-only PLLs).
+    await page.getByTestId("group-toggle-pll-edges").click();
+    for (const id of ["PLL-Ua", "PLL-Ub", "PLL-H", "PLL-Z"]) await expect(page.getByTestId(`case-${id}`)).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("case-PLL-T")).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".start-bar")).toContainText("4 PLL cases selected");
+    await shot(page, "16-chooser-pll");
+    await page.getByTestId("start-training").click();
+    await expect(page.getByTestId("training-summary")).toContainText("4 cases: Ua, Ub, H, Z");
+
+    // Two timed attempts, each on a fresh, solver-generated setup.
+    const setup = page.getByTestId("setup-moves");
+    const setups: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      await expect(setup).not.toContainText("Generating", { timeout: 15_000 });
+      setups.push((await setup.textContent())!.trim());
+      await page.getByTestId("timer-pad").focus();
+      await page.keyboard.down("Space");
+      await expect(phase(page)).toHaveAttribute("data-phase", "ready", { timeout: 2000 });
+      await page.keyboard.up("Space");
+      await page.waitForTimeout(400 + i * 300);
+      await page.keyboard.press("Space");
+      await expect(phase(page)).toHaveAttribute("data-phase", "stopped");
+      await page.keyboard.press("1");
+    }
+    expect(setups[0]).not.toBe(setups[1]);
+    await expect(page.getByTestId("attempt-list").locator("li")).toHaveCount(2);
+    await expect(page.getByTestId("session-summary")).toContainText("TPS average");
+
+    // Back to the chooser: practised cases now show their results.
+    await page.getByTestId("change-cases").click();
+    await expect(page.getByTestId("set-overview")).toContainText("Timed attempts");
+    await expect(page.getByTestId("group-stats-pll-edges")).toContainText("practised");
+    await expect(page.getByTestId("group-stats-pll-edges")).toContainText("TPS");
+    await page.getByTestId("preset-slowest-5").click();
+    await expect(page.locator(".start-bar")).toContainText(/[12] PLL cases? selected/);
+
+    // Recognition drill on the same group.
+    await page.getByTestId("group-toggle-pll-edges").click();
+    await page.getByTestId("mode-recognition").click();
+    await page.getByTestId("start-training").click();
+    await page.getByTestId("recog-start").click();
+    await expect(page.getByRole("img", { name: /Recognition case/ })).toBeVisible();
+    await shot(page, "17-recognition");
+    await page.getByTestId("answer-PLL-H").click();
+    await expect(page.getByTestId("recog-result")).toBeVisible();
+    const actual = await page.getByTestId("recog-view").getAttribute("data-case");
+    await expect(page.getByTestId("recog-result")).toContainText(actual === "PLL-H" ? "Correct" : "It was");
+    await expect(page.getByTestId("recog-summary")).toContainText("1 answers");
+    await page.getByTestId("recog-next").click();
+    await expect(page.getByTestId("recog-result")).toBeHidden();
+    net.assertLocalOnly();
+  });
+
+  test("algorithm library, own algorithm check, and stats", async ({ page }) => {
+    const net = watchNetwork(page);
+    await page.goto("/#/algs?set=OLL");
+    await expect(page.getByRole("heading", { name: "Algorithms", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /All edges oriented/ })).toBeVisible();
+    await expect(page.locator(".alg-card")).toHaveCount(57);
+    await shot(page, "18-oll-library");
+    await page.getByTestId("status-OLL-27").selectOption("learning");
+    await page.getByTestId("alg-card-OLL-27").click();
+    await expect(page.getByRole("heading", { name: /OLL 27/ })).toBeVisible();
+
+    // A wrong algorithm is explained.
+    await page.getByTestId("own-alg-input").fill("R U2 R' U' R U' R'");
+    await page.getByTestId("own-alg-check").click();
+    await expect(page.getByTestId("eval-result")).toHaveAttribute("data-verdict", "invalid");
+    await expect(page.getByTestId("eval-result")).toContainText("solves OLL 26 (Antisune), not OLL 27");
+    // Unreadable notation is explained.
+    await page.getByTestId("own-alg-input").fill("R U Q");
+    await page.getByTestId("own-alg-check").click();
+    await expect(page.getByRole("alert").filter({ hasText: "standard notation" })).toBeVisible();
+    // A valid algorithm from another angle is accepted, compared, saved and used.
+    await page.getByTestId("own-alg-input").fill("y' R' U2 R U R' U R");
+    await page.getByTestId("own-alg-check").click();
+    await expect(page.getByTestId("eval-result")).toContainText("Solves OLL 27");
+    await expect(page.getByTestId("eval-result")).toContainText(/Same length as the reference|shorter|longer/);
+    await shot(page, "19-own-alg-check");
+    await page.getByTestId("own-alg-use").click();
+    await expect(page.getByTestId("alg-options").locator(".alg-option.is-using")).toContainText("y' R' U2 R U R' U R");
+    await shot(page, "20-case-detail");
+
+    // The trainer then hints and counts TPS with the user's algorithm.
+    await page.getByTestId("practise-case").click();
+    await page.getByTestId("toggle-hint").click();
+    await expect(page.getByTestId("algorithm")).toHaveText("y' R' U2 R U R' U R");
+    await expect(page.locator("#case-hint")).toContainText("Your own algorithm · 7 moves (STM)");
+
+    // Stats with demo data: grouped analysis, highlights, chart and table.
+    await page.goto("/#/next");
+    await page.getByRole("button", { name: "Exit demo" }).count().then(async (n) => n === 0 && (await page.getByRole("button", { name: "Try demo data" }).click()));
+    await page.getByRole("link", { name: "Stats" }).click();
+    await expect(page.getByTestId("stats-kpis")).toContainText("3/21");
+    await expect(page.getByTestId("group-table")).toContainText("Adjacent corner swap");
+    await expect(page.getByTestId("highlight-least-reliable")).toContainText("Jb perm");
+    await expect(page.getByTestId("highlight-hardest-to-recognise")).toContainText(/Jb perm|Ub perm/);
+    await page.locator(".bar").first().hover();
+    await expect(page.locator(".bar-tip").first()).toBeVisible();
+    await shot(page, "21-stats-pll");
+    await page.getByRole("button", { name: "Show as table" }).first().click();
+    await expect(page.getByTestId("case-table").first()).toContainText("TPS");
+    await page.getByTestId("stats-set-OLL").click();
+    await expect(page.getByTestId("stats-kpis")).toContainText("3/57");
+    await shot(page, "22-stats-oll");
     net.assertLocalOnly();
   });
 
@@ -346,8 +472,10 @@ test.describe("mobile", () => {
 
   test("touch timing, layouts and no horizontal overflow", async ({ page }) => {
     const net = watchNetwork(page);
-    await page.goto("/#/train?cases=T");
-    await expect(page.getByTestId("current-case")).toHaveText("T perm");
+    await page.goto("/#/train?set=PLL&cases=PLL-T&go=1");
+    await expect(page.getByTestId("setup-moves")).not.toContainText("Generating", { timeout: 15_000 });
+    await page.getByTestId("toggle-hint").tap();
+    await expect(page.getByTestId("current-case")).toContainText("T perm");
     await shot(page, "01-trainer");
     const pad = page.getByTestId("timer-pad");
     const touch = { pointerType: "touch", pointerId: 7, isPrimary: true, button: 0, buttons: 1 };
@@ -388,6 +516,25 @@ test.describe("mobile", () => {
     await page.getByRole("link", { name: /History/ }).tap();
     expect(await noOverflow()).toBe(true);
     await shot(page, "05-history");
+
+    // Chooser, algorithm library, case detail and stats fit the screen too.
+    await page.getByRole("link", { name: "Trainer" }).tap(); // the nav link opens the case chooser
+    await expect(page.getByTestId("set-overview")).toContainText("1/21");
+    expect(await noOverflow()).toBe(true);
+    await shot(page, "06-chooser");
+    await page.getByRole("link", { name: "Algorithms" }).tap();
+    await page.getByTestId("algs-set-OLL").tap();
+    await expect(page.getByTestId("alg-card-OLL-27")).toBeVisible();
+    expect(await noOverflow()).toBe(true);
+    await shot(page, "07-oll-library");
+    await page.getByTestId("alg-card-OLL-27").tap();
+    await expect(page.getByRole("heading", { name: /OLL 27/ })).toBeVisible();
+    expect(await noOverflow()).toBe(true);
+    await shot(page, "08-case-detail");
+    await page.getByRole("link", { name: "Stats" }).tap();
+    await expect(page.getByTestId("stats-kpis")).toContainText("1/21");
+    expect(await noOverflow()).toBe(true);
+    await shot(page, "09-stats");
     net.assertLocalOnly();
   });
 });

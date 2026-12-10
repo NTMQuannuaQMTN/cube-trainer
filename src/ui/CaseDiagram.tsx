@@ -1,15 +1,7 @@
 import { useId, useMemo } from "react";
-import {
-  applyAlg,
-  lastLayerPermutation,
-  LL_SLOT_POS,
-  permutationCycles,
-  solvedCube,
-  stickerAt,
-  type Face,
-  type LLSlot,
-} from "../cube/cube";
-import type { TrainingCase } from "../training/types";
+import type { Face } from "../cube/cube";
+import { bestPostAuf, colorAt, cyclesOf, GEOMETRY, llPermutation, TOP_VIEW, type Slot, type State } from "../cube/facelets";
+import type { TrainingCase } from "../training/cases";
 
 /** Real sticker colours (yellow on top, green in front). Not brand colours. */
 export const STICKER_COLORS: Record<Face, string> = {
@@ -20,9 +12,11 @@ export const STICKER_COLORS: Record<Face, string> = {
   R: "#ff7a00", // orange
   L: "#d7192a", // red
 };
-const COLOR_NAMES: Record<Face, string> = { U: "yellow", D: "white", F: "green", B: "blue", R: "orange", L: "red" };
+/** Stickers that don't matter for an OLL case. */
+const IGNORED = "#4a4d55";
+export const COLOR_NAMES: Record<Face, string> = { U: "yellow", D: "white", F: "green", B: "blue", R: "orange", L: "red" };
 
-const SLOT_WORDS: Record<LLSlot, string> = {
+const SLOT_WORDS: Record<Slot, string> = {
   UBL: "back-left corner",
   UB: "back edge",
   UBR: "back-right corner",
@@ -32,22 +26,26 @@ const SLOT_WORDS: Record<LLSlot, string> = {
   UFL: "front-left corner",
   UL: "left edge",
 };
+const SLOT_XZ: Record<Slot, [number, number]> = {
+  UBL: [-1, -1], UB: [0, -1], UBR: [1, -1], UR: [1, 0], UFR: [1, 1], UF: [0, 1], UFL: [-1, 1], UL: [-1, 0],
+};
 
 const S = 28; // sticker size
 const G = 3; // gap
 const T = 9; // side sticker thickness
 const PAD = 4;
 const STEP = S + G;
-const ORIGIN = PAD + T + G; // top-left of the U grid
+const ORIGIN = PAD + T + G;
 const SIZE = ORIGIN * 2 + 3 * STEP - G;
 
-function slotCenter(slot: LLSlot): [number, number] {
-  const [x, , z] = LL_SLOT_POS[slot];
+function slotCenter(slot: Slot): [number, number] {
+  const [x, z] = SLOT_XZ[slot];
   return [ORIGIN + (x + 1) * STEP + S / 2, ORIGIN + (z + 1) * STEP + S / 2];
 }
 
-/** Describe the case's piece movement in words, for screen readers. */
-export function describeCycles(cycles: LLSlot[][]): string {
+/** Describe piece movement in words, for screen readers. */
+export function describeCycles(cycles: Slot[][]): string {
+  if (!cycles.length) return "no pieces move";
   return cycles
     .map((c) =>
       c.length === 2
@@ -57,52 +55,58 @@ export function describeCycles(cycles: LLSlot[][]): string {
     .join("; ");
 }
 
-export function CaseDiagram({ c, size = 168, showArrows = true, decorative = false }: { c: TrainingCase; size?: number; showArrows?: boolean; decorative?: boolean }) {
+interface Props {
+  c: TrainingCase;
+  /** Draw this state instead of the case's own (e.g. a different angle). */
+  state?: State;
+  size?: number;
+  showArrows?: boolean;
+  decorative?: boolean;
+}
+
+/** Top view of the last layer (front at the bottom), drawn from the cube engine. */
+export function CaseDiagram({ c, state: given, size = 168, showArrows = true, decorative = false }: Props) {
   const markerId = useId();
   const { stickers, arrows, label } = useMemo(() => {
-    const state = applyAlg(solvedCube(), c.setup.moves);
-    const out: { x: number; y: number; w: number; h: number; face: Face }[] = [];
-    for (let row = 0; row < 3; row++) {
-      for (let col = 0; col < 3; col++) {
-        const x = col - 1;
-        const z = row - 1;
-        out.push({ x: ORIGIN + col * STEP, y: ORIGIN + row * STEP, w: S, h: S, face: stickerAt(state, [x, 1, z], [0, 1, 0]) });
-      }
-    }
-    for (let i = 0; i < 3; i++) {
-      const v = i - 1;
-      // Back (top strip), front (bottom strip), left and right strips, as seen from above.
-      out.push({ x: ORIGIN + i * STEP, y: PAD, w: S, h: T, face: stickerAt(state, [v, 1, -1], [0, 0, -1]) });
-      out.push({ x: ORIGIN + i * STEP, y: ORIGIN + 3 * STEP, w: S, h: T, face: stickerAt(state, [v, 1, 1], [0, 0, 1]) });
-      out.push({ x: PAD, y: ORIGIN + i * STEP, w: T, h: S, face: stickerAt(state, [-1, 1, v], [-1, 0, 0]) });
-      out.push({ x: ORIGIN + 3 * STEP, y: ORIGIN + i * STEP, w: T, h: S, face: stickerAt(state, [1, 1, v], [1, 0, 0]) });
-    }
-    const cycles = permutationCycles(lastLayerPermutation(state));
-    const arrowList: { from: [number, number]; to: [number, number]; both: boolean }[] = [];
-    for (const cycle of cycles) {
-      if (cycle.length === 2) arrowList.push({ from: slotCenter(cycle[0]!), to: slotCenter(cycle[1]!), both: true });
-      else
-        cycle.forEach((slot, i) => {
-          arrowList.push({ from: slotCenter(slot), to: slotCenter(cycle[(i + 1) % cycle.length]!), both: false });
-        });
-    }
-    const sideColors = `Side colours of the top layer — back: ${[0, 1, 2]
-      .map((i) => COLOR_NAMES[stickerAt(state, [i - 1, 1, -1], [0, 0, -1])])
-      .join(", ")}; front: ${[0, 1, 2].map((i) => COLOR_NAMES[stickerAt(state, [i - 1, 1, 1], [0, 0, 1])]).join(", ")}.`;
-    return {
-      stickers: out,
-      arrows: arrowList,
-      label: `${c.name} diagram, viewed from above with the front at the bottom. The top face is all yellow. Arrows show where pieces go when solved: ${describeCycles(cycles)}. ${sideColors}`,
+    const state = given ?? c.state;
+    const oll = c.set === "OLL";
+    const fill = (i: number) => {
+      const f = colorAt(state, i);
+      return oll ? (f === "U" ? STICKER_COLORS.U : IGNORED) : STICKER_COLORS[f];
     };
-  }, [c]);
+    const out: { x: number; y: number; w: number; h: number; fill: string }[] = [];
+    TOP_VIEW.u.forEach((idx, k) => {
+      out.push({ x: ORIGIN + (k % 3) * STEP, y: ORIGIN + Math.floor(k / 3) * STEP, w: S, h: S, fill: fill(idx) });
+    });
+    for (let k = 0; k < 3; k++) {
+      out.push({ x: ORIGIN + k * STEP, y: PAD, w: S, h: T, fill: fill(TOP_VIEW.back[k]!) });
+      out.push({ x: ORIGIN + k * STEP, y: ORIGIN + 3 * STEP, w: S, h: T, fill: fill(TOP_VIEW.front[k]!) });
+      out.push({ x: PAD, y: ORIGIN + k * STEP, w: T, h: S, fill: fill(TOP_VIEW.left[k]!) });
+      out.push({ x: ORIGIN + 3 * STEP, y: ORIGIN + k * STEP, w: T, h: S, fill: fill(TOP_VIEW.right[k]!) });
+    }
+    let arrowList: { from: [number, number]; to: [number, number]; both: boolean }[] = [];
+    let text: string;
+    if (oll) {
+      const up = TOP_VIEW.u.filter((i) => colorAt(state, i) === "U").length;
+      text = `${c.name}${c.nickname ? ` (${c.nickname})` : ""} diagram, viewed from above with the front at the bottom. Yellow marks stickers of the top colour; ${up} of 9 top stickers are yellow. Grey stickers don't matter for this case.`;
+    } else {
+      const cycles = cyclesOf(llPermutation(bestPostAuf(state).state));
+      for (const cycle of cycles) {
+        if (cycle.length === 2) arrowList.push({ from: slotCenter(cycle[0]!), to: slotCenter(cycle[1]!), both: true });
+        else cycle.forEach((slot, i) => arrowList.push({ from: slotCenter(slot), to: slotCenter(cycle[(i + 1) % cycle.length]!), both: false }));
+      }
+      if (!showArrows) arrowList = [];
+      const side = (idx: readonly number[]) => idx.map((i) => COLOR_NAMES[colorAt(state, i)]).join(", ");
+      text = `${c.name} diagram, viewed from above with the front at the bottom. The top face is all yellow. Arrows show where pieces go: ${describeCycles(cycles)}. Side colours — back: ${side(TOP_VIEW.back)}; front: ${side(TOP_VIEW.front)}.`;
+    }
+    return { stickers: out, arrows: arrowList, label: text };
+  }, [c, given, showArrows]);
 
   const shorten = (from: [number, number], to: [number, number], by: number): [number, number, number, number] => {
     const dx = to[0] - from[0];
     const dy = to[1] - from[1];
     const len = Math.hypot(dx, dy);
-    const ux = dx / len;
-    const uy = dy / len;
-    return [from[0] + ux * by, from[1] + uy * by, to[0] - ux * by, to[1] - uy * by];
+    return [from[0] + (dx / len) * by, from[1] + (dy / len) * by, to[0] - (dx / len) * by, to[1] - (dy / len) * by];
   };
 
   return (
@@ -115,28 +119,79 @@ export function CaseDiagram({ c, size = 168, showArrows = true, decorative = fal
       </defs>
       <rect x="0" y="0" width={SIZE} height={SIZE} rx="8" fill="#0d0e10" />
       {stickers.map((s, i) => (
-        <rect key={i} x={s.x} y={s.y} width={s.w} height={s.h} rx="3" fill={STICKER_COLORS[s.face]} stroke="#0d0e10" strokeWidth="0.5" />
+        <rect key={i} x={s.x} y={s.y} width={s.w} height={s.h} rx="3" fill={s.fill} stroke="#0d0e10" strokeWidth="0.5" />
       ))}
-      {showArrows &&
-        arrows.map((a, i) => {
-          const [x1, y1, x2, y2] = shorten(a.from, a.to, 9);
-          return (
-            <g key={i}>
-              <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#fff" strokeWidth="5" strokeLinecap="round" opacity="0.9" />
-              <line
-                x1={x1}
-                y1={y1}
-                x2={x2}
-                y2={y2}
-                stroke="#15161a"
-                strokeWidth="2.6"
-                strokeLinecap="round"
-                markerEnd={`url(#${markerId}-head)`}
-                markerStart={a.both ? `url(#${markerId}-head)` : undefined}
-              />
-            </g>
-          );
-        })}
+      {arrows.map((a, i) => {
+        const [x1, y1, x2, y2] = shorten(a.from, a.to, 9);
+        return (
+          <g key={i}>
+            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#fff" strokeWidth="5" strokeLinecap="round" opacity="0.9" />
+            <line
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke="#15161a"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              markerEnd={`url(#${markerId}-head)`}
+              markerStart={a.both ? `url(#${markerId}-head)` : undefined}
+            />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/* ---------------- 3D view (top, front and right faces) for recognition ---------------- */
+
+const COS30 = Math.cos(Math.PI / 6);
+const SIN30 = 0.5;
+function project([x, y, z]: readonly [number, number, number], scale: number): [number, number] {
+  return [(x - z) * COS30 * scale, -y * scale + (x + z) * SIN30 * scale];
+}
+
+/**
+ * Isometric view of the cube from the front-right-top corner, as you would
+ * hold it to recognise a case. Shows the U, F and R faces.
+ */
+export function CubeIso({ state, size = 200, label, ollOnly = false }: { state: State; size?: number; label: string; ollOnly?: boolean }) {
+  const polys = useMemo(() => {
+    const scale = 30;
+    const out: { points: string; fill: string }[] = [];
+    GEOMETRY.forEach((g, i) => {
+      if (!(g.face === "U" || g.face === "F" || g.face === "R")) return;
+      const n = g.normal;
+      // Two unit vectors spanning the sticker's plane.
+      const axes = [0, 1, 2].filter((a) => n[a] === 0);
+      const corners: [number, number][] = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ];
+      const pts = corners.map(([a, b]) => {
+        const p: [number, number, number] = [g.pos[0] + n[0] * 0.5, g.pos[1] + n[1] * 0.5, g.pos[2] + n[2] * 0.5];
+        p[axes[0]!] = p[axes[0]!]! + a * 0.44;
+        p[axes[1]!] = p[axes[1]!]! + b * 0.44;
+        return project(p, scale);
+      });
+      const f = colorAt(state, i);
+      const inLL = g.pos[1] === 1;
+      const fill = ollOnly ? (f === "U" ? STICKER_COLORS.U : inLL ? IGNORED : "#2c2f35") : STICKER_COLORS[f];
+      out.push({ points: pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "), fill });
+    });
+    return out;
+  }, [state, ollOnly]);
+  const r = 1.5 * 30;
+  const w = 2 * r * COS30 * 2 + 10;
+  return (
+    <svg className="cube-iso" viewBox={`${-w / 2} ${-r * 2 - 5} ${w} ${r * 4 + 10}`} width={size} height={size} role="img" aria-label={label}>
+      <title>{label}</title>
+      {polys.map((p, i) => (
+        <polygon key={i} points={p.points} fill={p.fill} stroke="#0d0e10" strokeWidth="1.2" strokeLinejoin="round" />
+      ))}
     </svg>
   );
 }

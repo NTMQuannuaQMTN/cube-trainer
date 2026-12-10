@@ -23,7 +23,7 @@ import { navigate } from "../state/router";
 import { useStore } from "../state/store";
 import { probeVideoDuration, useAttachedVideo } from "../state/video";
 import { newId, type SolveReview } from "../storage/model";
-import { ALL_PLL_NAMES, getCase, pllLabelText, type PllLabel } from "../training/pll";
+import { casesByGroup, labelText, type CaseLabel, type CaseSet } from "../training/cases";
 import { Badge, fmtDate, Icon, Notice } from "../ui/common";
 import { isInteractiveTarget } from "../timer/timerMachine";
 
@@ -78,6 +78,7 @@ export function ReviewView({ params, active }: { params: URLSearchParams; active
         video: meta,
         markers: {},
         skips: { oll: false, pll: false },
+        oll: { kind: "unknown" },
         pll: { kind: "unknown" },
         confirmedAt: null,
         sample: false,
@@ -237,7 +238,8 @@ function SavedReviews({ reviews, attachedId, onDelete, bare }: { reviews: SolveR
                   <div className="row-meta">
                     {r.sample && <Badge tone="info">Sample — no video</Badge>}
                     {b.complete ? <Badge tone="success">Total {formatDuration(b.total.value!)}</Badge> : <Badge tone="warning">Incomplete</Badge>}
-                    <Badge tone="neutral">PLL: {pllLabelText(r.pll)}</Badge>
+                    <Badge tone="neutral">OLL: {labelText(r.oll, "OLL")}</Badge>
+                    <Badge tone="neutral">PLL: {labelText(r.pll, "PLL")}</Badge>
                     {attachedId === r.id && <Badge tone="selected">Video attached</Badge>}
                   </div>
                 </div>
@@ -413,23 +415,24 @@ function ActiveReview(p: ActiveProps) {
       ...r,
       skips,
       markers: applySkipChange(r.markers, skips),
+      oll: skips.oll ? { kind: "skip" } : r.oll.kind === "skip" ? { kind: "unknown" } : r.oll,
       pll: skips.pll ? { kind: "skip" } : r.pll.kind === "skip" ? { kind: "unknown" } : r.pll,
       confirmedAt: null,
     }));
   };
-  const setPll = (label: PllLabel) => {
+  const setLabel = (set: CaseSet, label: CaseLabel) => {
+    const k = set === "OLL" ? "oll" : "pll";
     if (label.kind === "skip") {
-      setSkips({ ...review.skips, pll: true });
+      setSkips({ ...review.skips, [k]: true });
       return;
     }
     patch((r) => {
-      const skips = r.skips.pll ? { ...r.skips, pll: false } : r.skips;
-      return { ...r, skips, pll: label, confirmedAt: null };
+      const skips = r.skips[k] ? { ...r.skips, [k]: false } : r.skips;
+      return { ...r, skips, [k]: label, confirmedAt: null };
     });
   };
 
   const next = nextBoundaryToMark(review.markers, review.skips, includePairs);
-  const pllValue = review.pll.kind === "case" ? `case:${review.pll.name}` : review.pll.kind;
 
   return (
     <div className="review-layout">
@@ -628,27 +631,10 @@ function ActiveReview(p: ActiveProps) {
         </div>
 
         <div className="card">
-          <h2>
-            <label htmlFor="pll-select">PLL case</label>
-          </h2>
-          <p className="muted small">Pick it yourself from the video. “Unknown” is fine if you can't tell.</p>
-          <select
-            id="pll-select"
-            className="select-lg"
-            value={pllValue}
-            onChange={(e) => {
-              const v = e.target.value;
-              setPll(v === "unknown" ? { kind: "unknown" } : v === "skip" ? { kind: "skip" } : { kind: "case", name: v.slice(5) });
-            }}
-          >
-            <option value="unknown">Unknown</option>
-            <option value="skip">PLL skip</option>
-            {ALL_PLL_NAMES.map((n) => (
-              <option key={n} value={`case:${n}`}>
-                {n} perm{getCase(n) ? " — drill available" : ""}
-              </option>
-            ))}
-          </select>
+          <h2>Cases in this solve</h2>
+          <p className="muted small">Pick them yourself from the video. “Unknown” is fine if you can't tell. Every case has a drill in the trainer.</p>
+          <CaseSelect set="OLL" value={review.oll} onChange={(l) => setLabel("OLL", l)} />
+          <CaseSelect set="PLL" value={review.pll} onChange={(l) => setLabel("PLL", l)} />
         </div>
 
         <ConfirmCard review={review} breakdown={breakdown} onConfirm={() => patch((r) => ({ ...r, confirmedAt: Date.now() }))} />
@@ -860,7 +846,11 @@ function BreakdownCard({ review, breakdown: b }: { review: SolveReview; breakdow
           </tr>
           <tr>
             <th scope="row">PLL case</th>
-            <td>{pllLabelText(review.pll)}</td>
+            <td>{labelText(review.pll, "PLL")}</td>
+          </tr>
+          <tr>
+            <th scope="row">OLL case</th>
+            <td>{labelText(review.oll, "OLL")}</td>
           </tr>
         </tbody>
       </table>
@@ -903,6 +893,40 @@ function ConfirmCard({ review, breakdown, onConfirm }: { review: SolveReview; br
       >
         {review.confirmedAt ? "See suggested next step" : "Confirm & see next step"}
       </button>
+    </div>
+  );
+}
+
+function CaseSelect({ set, value, onChange }: { set: CaseSet; value: CaseLabel; onChange: (l: CaseLabel) => void }) {
+  const id = `${set.toLowerCase()}-select`;
+  const v = value.kind === "case" ? value.id : value.kind;
+  return (
+    <div className="field">
+      <label htmlFor={id} className="field-label">
+        {set} case
+      </label>
+      <select
+        id={id}
+        className="select-lg"
+        value={v}
+        onChange={(e) => {
+          const x = e.target.value;
+          onChange(x === "unknown" ? { kind: "unknown" } : x === "skip" ? { kind: "skip" } : { kind: "case", id: x });
+        }}
+      >
+        <option value="unknown">Unknown</option>
+        <option value="skip">{set} skip</option>
+        {casesByGroup(set).map(({ group, cases }) => (
+          <optgroup key={group.id} label={group.name}>
+            {cases.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {c.nickname ? ` (${c.nickname})` : ""}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
     </div>
   );
 }

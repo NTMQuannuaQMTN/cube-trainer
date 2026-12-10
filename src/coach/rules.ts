@@ -5,7 +5,7 @@
  */
 import { boundaryLabel, computeBreakdown, effectiveTimes, formatDuration, formatTime, type BoundaryId, type Breakdown } from "../review/markers";
 import type { Attempt, SolveReview } from "../storage/model";
-import { getCase, pllLabelText } from "../training/pll";
+import { getCase, type CaseSet } from "../training/cases";
 import { fmtMs, median } from "./stats";
 
 export type RuleId =
@@ -14,7 +14,7 @@ export type RuleId =
   | "identify-pll"
   | "repeated-mistakes"
   | "phase-share"
-  | "practise-solve-pll"
+  | "practise-solve-case"
   | "consistency"
   | "record-another-solve"
   | "no-clear-focus";
@@ -52,7 +52,7 @@ export interface Recommendation {
 
 export interface CoachResult {
   recommendations: Recommendation[];
-  /** Things the rules noticed but cannot act on (e.g. a PLL case without a drill). */
+  /** Things the rules noticed but cannot act on. */
   notes: string[];
 }
 
@@ -216,18 +216,17 @@ function rulePhaseShare(complete: readonly { r: SolveReview; b: Breakdown }[]): 
   return null;
 }
 
-function rulePractiseSolvePll(r: SolveReview, b: Breakdown, attempts: readonly Attempt[], notes: string[]): Recommendation | null {
-  if (!b.complete || r.pll.kind !== "case") return null;
-  const c = getCase(r.pll.name);
-  if (!c) {
-    notes.push(`Your latest solve's PLL was marked ${pllLabelText(r.pll)}, which has no drill in this prototype yet (available: T, Jb, Ua, Ub, H, Z).`);
-    return null;
-  }
+function rulePractiseSolveCase(r: SolveReview, b: Breakdown, attempts: readonly Attempt[], set: CaseSet): Recommendation | null {
+  const label = set === "PLL" ? r.pll : r.oll;
+  const stage = set === "PLL" ? b.pll : b.oll;
+  if (!b.complete || label.kind !== "case" || stage.status !== "measured" || stage.value === null) return null;
+  const c = getCase(label.id);
+  if (!c) return null;
   const since = attempts.filter((a) => a.caseId === c.id && a.timestamp > r.createdAt);
   const practised = since.length >= RULES.practisedEnough;
   const observations: Observation[] = [
     {
-      text: `Latest reviewed solve (${reviewDate(r)}): PLL marked as ${c.name}; PLL stage ${formatDuration(b.pll.value!)} (manually marked).`,
+      text: `Latest reviewed solve (${reviewDate(r)}): ${set} marked as ${c.name}; ${set} stage ${formatDuration(stage.value)} (manually marked).`,
       ref: { kind: "review", reviewId: r.id },
     },
   ];
@@ -239,9 +238,9 @@ function rulePractiseSolvePll(r: SolveReview, b: Breakdown, attempts: readonly A
     });
   }
   return {
-    id: `practise-solve-pll:${r.id}`,
-    ruleId: "practise-solve-pll",
-    priority: practised ? 35 : 60,
+    id: `practise-solve-case:${set}:${r.id}`,
+    ruleId: "practise-solve-case",
+    priority: practised ? 35 : set === "PLL" ? 60 : 58,
     focus: practised ? `${c.name}: already practised since this solve` : `Practise ${c.name}`,
     explanation: practised
       ? `You've drilled ${c.name} since this solve. Another drill is optional; recording a new solve will show more.`
@@ -250,8 +249,7 @@ function rulePractiseSolvePll(r: SolveReview, b: Breakdown, attempts: readonly A
     sampleCount: 1,
     sampleLabel: "1 reviewed solve",
     confidence: "tentative",
-    caveat:
-      "One solve is a starting point, not a diagnosis. The marked PLL stage includes recognising the case and any adjustment turns; this app does not separate them.",
+    caveat: `One solve is a starting point, not a diagnosis. The marked ${set} stage includes recognising the case and any adjustment turns; this app does not separate them.`,
     action: { kind: "drill", caseIds: [c.id], label: `Drill ${c.name}` },
   };
 }
@@ -334,7 +332,7 @@ export function recommend(reviews: readonly SolveReview[], attempts: readonly At
           ruleId: "start-with-a-solve",
           priority: 1,
           focus: "Start by reviewing one of your solves",
-          explanation: "There are no records yet. Mark the phases of a recorded solve to get a first, tentative suggestion — or open the PLL trainer directly.",
+          explanation: "There are no records yet. Mark the phases of a recorded solve to get a first, tentative suggestion — or open the trainer directly.",
           observations: [],
           sampleCount: 0,
           sampleLabel: "no records",
@@ -353,8 +351,10 @@ export function recommend(reviews: readonly SolveReview[], attempts: readonly At
     if (cr) recs.push(cr);
     const ip = ruleIdentifyPll(newest, newestB);
     if (ip) recs.push(ip);
-    const pp = rulePractiseSolvePll(newest, newestB, attempts, notes);
-    if (pp) recs.push(pp);
+    for (const set of ["PLL", "OLL"] as const) {
+      const pp = rulePractiseSolveCase(newest, newestB, attempts, set);
+      if (pp) recs.push(pp);
+    }
   }
   const ps = rulePhaseShare(withBreakdown.filter((x) => x.b.complete));
   if (ps) recs.push(ps);
@@ -388,7 +388,7 @@ export const RULE_DESCRIPTIONS: readonly { id: RuleId; text: string }[] = [
   { id: "repeated-mistakes", text: `If at least ${RULES.mistakes.minMistakes} of your last ${RULES.mistakes.window} attempts of a case (and ≥${RULES.mistakes.minRate * 100}%) are marked Mistake, drill that case.` },
   { id: "phase-share", text: `If Cross is over ${RULES.phaseShare.cross * 100}% or F2L over ${RULES.phaseShare.f2l * 100}% of a reviewed solve, rewatch that part of the video. Two or more of the last ${RULES.phaseShare.recentReviews} solves raises confidence.` },
   { id: "identify-pll", text: "If the latest solve's PLL case is Unknown, suggest rewatching the PLL stage." },
-  { id: "practise-solve-pll", text: "If the latest solve's PLL case has a drill, suggest drilling it (tentative: one solve)." },
+  { id: "practise-solve-case", text: "If you identified the OLL or PLL case in your latest solve, suggest drilling it (tentative: one solve)." },
   { id: "record-another-solve", text: `After ${RULES.recordAnotherAfter} or more drill attempts since your last review, suggest reviewing a new solve.` },
   { id: "consistency", text: `With ${RULES.consistency.minSuccesses}+ successful attempts of one case and algorithm, a wide spread (slowest − fastest ≥ ${RULES.consistency.spreadRatio * 100}% of the median) suggests working on consistency.` },
 ];

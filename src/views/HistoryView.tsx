@@ -5,7 +5,7 @@ import { computeBreakdown, formatDuration } from "../review/markers";
 import { navigate } from "../state/router";
 import { useStore } from "../state/store";
 import { useAttachedVideo } from "../state/video";
-import { getCase, pllLabelText } from "../training/pll";
+import { getCase, labelText } from "../training/cases";
 import { Badge, fmtDate, Icon, Notice } from "../ui/common";
 
 export function HistoryView() {
@@ -92,6 +92,37 @@ export function HistoryView() {
               {sessions.map((s) => {
                 const list = data.attempts.filter((a) => a.sessionId === s.id);
                 const ok = list.filter((a) => a.status === "success").length;
+                const recs = data.recognition.filter((r) => r.sessionId === s.id);
+                if (s.mode === "recognition") {
+                  const right = recs.filter((r) => r.correct).length;
+                  return (
+                    <li key={s.id} className="list-row">
+                      <details>
+                        <summary>
+                          <span className="row-title">{fmtDate(s.startedAt)}</span> <span className="muted small">recognition drill</span>
+                          <span className="row-meta">
+                            <Badge tone="neutral">{recs.length} answer{recs.length === 1 ? "" : "s"}</Badge>
+                            <Badge tone="success">{right} correct</Badge>
+                            <Badge tone="mistake">{recs.length - right} wrong</Badge>
+                            {s.id === data.activeSessionId && <Badge tone="selected">Current</Badge>}
+                          </span>
+                        </summary>
+                        <ol className="attempt-list">
+                          {recs.map((r) => (
+                            <li key={r.id}>
+                              <span>
+                                {getCase(r.caseId)?.name ?? r.caseId}
+                                {!r.correct && <span className="muted small"> — answered {getCase(r.answerId)?.name ?? r.answerId}</span>}
+                              </span>
+                              <span className="mono">{fmtMs(r.durationMs)}</span>
+                              {r.correct ? <Badge tone="success">Correct</Badge> : <Badge tone="mistake">Wrong</Badge>}
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    </li>
+                  );
+                }
                 return (
                   <li key={s.id} className="list-row">
                     <details>
@@ -149,7 +180,8 @@ export function HistoryView() {
                         ) : (
                           <Badge tone="warning">Incomplete</Badge>
                         )}
-                        <Badge tone="neutral">PLL: {pllLabelText(r.pll)}</Badge>
+                        <Badge tone="neutral">OLL: {labelText(r.oll, "OLL")}</Badge>
+                        <Badge tone="neutral">PLL: {labelText(r.pll, "PLL")}</Badge>
                       </div>
                     </div>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate("review", { id: r.id })}>
