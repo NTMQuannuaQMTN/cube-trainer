@@ -5,6 +5,7 @@ A local-only web prototype for 3×3 solvers learning or improving CFOP. The page
 - **Trainer** — all 57 OLL and 21 PLL cases. First choose what to master: cases are grouped by type, and every case and group shows your past results (drill times, TPS, clean rate, recognition accuracy, how often it came up in reviewed solves). Presets pick the slowest, least reliable, misrecognised, or learning cases. Then train in one of two modes:
   - *Timed execution* — a solver-generated setup (never the algorithm reversed), a real timer, self-reported results, TPS per attempt;
   - *Recognition* — the cube is shown in 3D (PLL) or from the top (OLL); name the case as fast as you can.
+  - *Colour neutral* (both modes) — pick which colours may be on top (yellow only, yellow & white, any colour, or any mix). Recognition cases are recoloured as a cube held that way would look; timed drills tell you how to hold your cube before each setup. Results are kept per top colour, so the chooser and Stats show which colours slow you down.
 - **Algorithms** — the full OLL/PLL library by group with learning status. Each case page lets you choose which algorithm to master (main, alternatives, or your own) and compares them with your measured times. Your own algorithm is checked locally: a cube simulation confirms it solves the case (from any angle and with any AUF), and a transparent move-cost heuristic compares it with the main algorithm.
 - **Stats** — results by group and by case: mean, Ao5/Ao12, TPS, clean rate, trend, recognition, with a chart and table view.
 - **Review a solve** — open a local video, mark phase boundaries by hand, pick the OLL and PLL cases.
@@ -45,6 +46,7 @@ npm run test:e2e       # Playwright browser tests against `vite preview`, using 
 | Path | What |
 | --- | --- |
 | `src/cube/cube.ts` | Sticker cube model (moves, inversion, notation) |
+| `src/cube/colors.ts` | Colour neutrality: the 24 ways to hold the cube and their colour mappings |
 | `src/cube/facelets.ts` | Fast facelet-permutation engine: case keys, orbit sizes, permutation cycles, rotation normalisation |
 | `src/training/caseData.ts` | The 57 OLL + 21 PLL cases: groups, names, algorithms |
 | `src/training/cases.ts` | Case model built from the data (states, probabilities), last-layer classification |
@@ -62,6 +64,7 @@ npm run test:e2e       # Playwright browser tests against `vite preview`, using 
 
 - **Cases.** `tests/unit/cases.test.ts` classifies every possible last-layer state and checks that the 57 OLL and 21 PLL classes together cover all of them (orbit sizes sum to the full count), that each case is distinct, and that each case's probability matches its orbit size. Every algorithm (main and alternatives) is checked to solve its case in both this project's engine and [cubing.js](https://github.com/cubing/cubing.js). Numbering, names, groups and probabilities are compared against an independently transcribed reference list (CubeSkills OLL/PLL PDFs, test fixture only), and structural checks confirm each group's description (e.g. "corners only" cases leave edges in place).
 - **Setups.** For a timed attempt, the app builds a random state of the chosen case (random pre-AUF, and a random permutation/AUF around it) and asks the min2phase two-phase solver for a solution; the setup is that solution inverted, so it looks like a short scramble rather than the algorithm reversed. Each setup is verified to produce the case, and if it would reveal the algorithm it is regenerated. `tests/unit/setup.test.ts` checks three setups for every case in both engines.
+- **Colours.** `tests/unit/colors.test.ts` checks that the 24 colour mappings are real rotations (opposites stay opposite, up × front = right), and that for every case and every orientation the recoloured diagram equals what a real cube shows when held that way and given the setup.
 - **Engine.** The facelet model agrees with cubing.js on 200 random move sequences covering every supported move type.
 
 See `THIRD_PARTY_NOTICES.md` for dependencies and sources.

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { analyseSet, fmtMs, fmtPct, fmtTps, mean, type CaseAnalysis, type GroupAnalysis } from "../coach/stats";
+import { analyseByColor, analyseSet, fmtMs, fmtPct, fmtTps, mean, type CaseAnalysis, type ColorAnalysis, type GroupAnalysis } from "../coach/stats";
+import { capitalise, COLOR_HEX } from "../cube/colors";
 import { hrefFor, navigate } from "../state/router";
 import { useStore } from "../state/store";
 import { getCase, type CaseSet } from "../training/cases";
@@ -139,6 +140,8 @@ export function StatsView({ params }: { params: URLSearchParams }) {
             ))}
           </div>
 
+          <ColorCard set={set} colors={analyseByColor(set, data)} />
+
           <div className="card">
             <h2>By group</h2>
             <div className="table-scroll">
@@ -183,6 +186,78 @@ export function StatsView({ params }: { params: URLSearchParams }) {
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * Results by the colour on top (colour neutrality). Shown once any record
+ * exists; records from before colour neutrality count as yellow on top.
+ */
+/** Smaller differences in mean recognition time aren't called out. */
+const MEANINGFUL_GAP_MS = 100;
+
+function ColorCard({ set, colors }: { set: CaseSet; colors: ColorAnalysis[] }) {
+  if (!colors.length) return null;
+  const rec = colors.filter((c) => c.recognitionMs !== null);
+  const slowest = rec.length > 1 ? [...rec].sort((a, b) => b.recognitionMs! - a.recognitionMs!)[0]! : null;
+  const fastest = rec.length > 1 ? [...rec].sort((a, b) => a.recognitionMs! - b.recognitionMs!)[0]! : null;
+  const gapMs = slowest && fastest ? slowest.recognitionMs! - fastest.recognitionMs! : 0;
+  return (
+    <div className="card" data-testid="color-table">
+      <div className="card-head">
+        <h2>By top colour</h2>
+        <a className="btn btn-ghost btn-sm" href={hrefFor("train", { set, mode: "recognition", top: colors.map((c) => c.color).join(",") })}>
+          Practise colour neutral
+        </a>
+      </div>
+      <p className="muted small">
+        {slowest && fastest
+          ? gapMs >= MEANINGFUL_GAP_MS
+            ? `Recognition is slowest with ${slowest.color} on top (${fmtMs(slowest.recognitionMs!)}) and fastest with ${fastest.color} (${fmtMs(fastest.recognitionMs!)}).`
+            : "Recognition times are similar across these top colours."
+          : "Choose top colours in the trainer to practise colour neutral; results for each colour show here."}{" "}
+        Records from before colour choice was available count as yellow on top.
+      </p>
+      <div className="table-scroll">
+        <table className="stats-table color-table">
+          <thead>
+            <tr>
+              <th scope="col">Top colour</th>
+              <th scope="col">Recognised</th>
+              <th scope="col">Accuracy</th>
+              <th scope="col">Mean correct answer</th>
+              <th scope="col">Timed attempts</th>
+              <th scope="col">Mean (clean)</th>
+              <th scope="col">TPS</th>
+              <th scope="col">
+                <span className="visually-hidden">Practise</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {colors.map((c) => (
+              <tr key={c.color}>
+                <th scope="row">
+                  <span className="swatch swatch-sm" style={{ background: COLOR_HEX[c.color] }} aria-hidden="true" />
+                  {capitalise(c.color)}
+                </th>
+                <td className="mono">{c.answers ? `${c.correct}/${c.answers}` : "—"}</td>
+                <td className="mono">{c.accuracy !== null ? fmtPct(c.accuracy) : "—"}</td>
+                <td className="mono">{c.recognitionMs !== null ? fmtMs(c.recognitionMs) : "—"}</td>
+                <td className="mono">{c.attempts || "—"}</td>
+                <td className="mono">{c.meanMs !== null ? fmtMs(c.meanMs) : "—"}</td>
+                <td className="mono">{c.tps !== null ? fmtTps(c.tps) : "—"}</td>
+                <td>
+                  <a href={hrefFor("train", { set, mode: "recognition", top: c.color })} className="small">
+                    Practise {c.color}
+                  </a>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

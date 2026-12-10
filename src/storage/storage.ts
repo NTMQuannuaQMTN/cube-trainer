@@ -1,3 +1,4 @@
+import { isStickerColor, isValidOrientation, type StickerColor } from "../cube/colors";
 import { BOUNDARY_ORDER, type BoundaryId, type Markers } from "../review/markers";
 import { algorithmKey, moveCount } from "../training/algorithms";
 import { getCase, type CaseLabel, type CaseSet } from "../training/cases";
@@ -114,12 +115,24 @@ function parseSession(v: unknown): PracticeSession | null {
   return { id: v.id, startedAt: v.startedAt, origin, caseIds: v.caseIds as string[], mode: v.mode };
 }
 
+/**
+ * Optional orientation fields. Missing → {} (older records: yellow top, green
+ * front). Present but invalid → null, so the record is dropped and counted.
+ */
+function parseOrientation(v: Record<string, unknown>): { top?: StickerColor; front?: StickerColor } | null {
+  if (v.top === undefined && v.front === undefined) return {};
+  if (!isStickerColor(v.top) || !isStickerColor(v.front) || !isValidOrientation({ top: v.top, front: v.front })) return null;
+  return { top: v.top, front: v.front };
+}
+
 function parseAttempt(v: unknown): Attempt | null {
   if (!isObj(v) || !isStr(v.id) || !isStr(v.sessionId) || !isStr(v.caseId) || !isStr(v.algorithmId) || !isStr(v.alg)) return null;
   if (!getCase(v.caseId)) return null;
   if (!isNum(v.durationMs) || v.durationMs < 0 || !isNum(v.timestamp) || !isNum(v.moves) || v.moves < 0) return null;
   if (v.status !== "success" && v.status !== "mistake") return null;
   if (v.setup !== null && typeof v.setup !== "string") return null;
+  const view = parseOrientation(v);
+  if (!view) return null;
   return {
     id: v.id,
     sessionId: v.sessionId,
@@ -131,6 +144,7 @@ function parseAttempt(v: unknown): Attempt | null {
     durationMs: v.durationMs,
     status: v.status,
     timestamp: v.timestamp,
+    ...view,
   };
 }
 
@@ -138,7 +152,9 @@ function parseRecognition(v: unknown): RecognitionAttempt | null {
   if (!isObj(v) || !isStr(v.id) || !isStr(v.sessionId) || !isStr(v.caseId) || !isStr(v.answerId)) return null;
   if (!getCase(v.caseId) || typeof v.correct !== "boolean") return null;
   if (!isNum(v.durationMs) || v.durationMs < 0 || !isNum(v.timestamp)) return null;
-  return { id: v.id, sessionId: v.sessionId, caseId: v.caseId, answerId: v.answerId, correct: v.correct, durationMs: v.durationMs, timestamp: v.timestamp };
+  const view = parseOrientation(v);
+  if (!view) return null;
+  return { id: v.id, sessionId: v.sessionId, caseId: v.caseId, answerId: v.answerId, correct: v.correct, durationMs: v.durationMs, timestamp: v.timestamp, ...view };
 }
 
 /** Parse a per-case record map, dropping entries for unknown cases or with bad values. */

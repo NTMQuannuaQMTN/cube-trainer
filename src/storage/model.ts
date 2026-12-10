@@ -1,3 +1,4 @@
+import type { StickerColor } from "../cube/colors";
 import type { Markers, Skips, VideoMeta } from "../review/markers";
 import type { CaseLabel } from "../training/cases";
 
@@ -53,6 +54,9 @@ export interface Attempt {
   status: AttemptStatus;
   /** Wall-clock time the attempt was recorded (for history display only). */
   timestamp: number;
+  /** How the cube was held (colour neutrality). Absent on older records, which were all yellow top, green front. */
+  top?: StickerColor;
+  front?: StickerColor;
 }
 
 /** One answer in the recognition drill. */
@@ -64,6 +68,9 @@ export interface RecognitionAttempt {
   correct: boolean;
   durationMs: number;
   timestamp: number;
+  /** Colours the case was shown in. Absent on older records, which were all yellow top, green front. */
+  top?: StickerColor;
+  front?: StickerColor;
 }
 
 export type LearningStatus = "unlearned" | "learning" | "finished";

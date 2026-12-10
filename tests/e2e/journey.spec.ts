@@ -441,6 +441,8 @@ test.describe("desktop journey", () => {
     await expect(page.getByTestId("group-table")).toContainText("Adjacent corner swap");
     await expect(page.getByTestId("highlight-least-reliable")).toContainText("Jb perm");
     await expect(page.getByTestId("highlight-hardest-to-recognise")).toContainText(/Jb perm|Ub perm/);
+    // Demo recognition was partly colour neutral: results split by top colour.
+    await expect(page.getByTestId("color-table")).toContainText("Recognition is slowest with white on top (1.72 s) and fastest with yellow (1.46 s).");
     await page.locator(".bar").first().hover();
     await expect(page.locator(".bar-tip").first()).toBeVisible();
     await shot(page, "21-stats-pll");
@@ -449,6 +451,80 @@ test.describe("desktop journey", () => {
     await page.getByTestId("stats-set-OLL").click();
     await expect(page.getByTestId("stats-kpis")).toContainText("3/57");
     await shot(page, "22-stats-oll");
+    net.assertLocalOnly();
+  });
+
+  test("colour-neutral recognition and timed drill", async ({ page }) => {
+    const net = watchNetwork(page);
+    await page.goto("/#/train?set=PLL");
+    await page.getByTestId("group-toggle-pll-edges").click();
+    await page.getByTestId("mode-recognition").click();
+    // Default is yellow only; switch to white only.
+    await expect(page.getByTestId("top-yellow")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("top-white")).toHaveAttribute("aria-pressed", "false");
+    await page.getByTestId("top-white").click();
+    await page.getByTestId("top-yellow").click();
+    await expect(page.getByTestId("top-yellow")).toHaveAttribute("aria-pressed", "false");
+    // The last colour can't be switched off (marked disabled; a forced click changes nothing).
+    await expect(page.getByTestId("top-white")).toBeDisabled();
+    await page.getByTestId("top-white").click({ force: true });
+    await expect(page.getByTestId("top-white")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".mode-explain")).toContainText("each case is shown with white on top");
+    await shot(page, "23-chooser-colours");
+    await page.getByTestId("start-training").click();
+    await expect(page).toHaveURL(/top=white/);
+    await expect(page.getByTestId("training-summary")).toContainText("Top: White");
+    await page.getByTestId("recog-start").click();
+    for (let i = 0; i < 3; i++) {
+      await expect(page.getByTestId("recog-view")).toHaveAttribute("data-top", "white");
+      await expect(page.getByRole("img", { name: /white on top and (green|blue|orange|red) in front/ })).toBeVisible();
+      await expect(page.getByTestId("recog-colors")).toContainText("White top");
+      if (i === 0) await shot(page, "24-recognition-white");
+      await page.getByTestId("answer-PLL-Z").click();
+      await page.getByTestId("recog-next").click();
+    }
+    await expect(page.locator(".attempt-list .swatch").first()).toHaveAttribute("aria-label", "white on top:");
+
+    // Any colour: several top colours come up and the session splits results by colour.
+    await page.getByTestId("change-cases").click();
+    await page.getByTestId("top-preset-any-colour").click();
+    for (const col of ["yellow", "white", "green", "blue", "orange", "red"]) await expect(page.getByTestId(`top-${col}`)).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("top-white")).toContainText(/\d+%/); // past accuracy with white on top
+    await page.getByTestId("start-training").click();
+    await page.getByTestId("recog-start").click();
+    const tops = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      tops.add((await page.getByTestId("recog-view").getAttribute("data-top"))!);
+      await page.getByTestId("answer-PLL-H").click();
+      await page.getByTestId("recog-next").click();
+    }
+    expect(tops.size).toBeGreaterThan(1);
+    await expect(page.getByTestId("recog-by-color")).toBeVisible();
+
+    // Timed drill: told how to hold the cube; the hint diagram is drawn in those colours.
+    await page.goto("/#/train?set=PLL&cases=PLL-T&top=red&go=1");
+    const hold = page.getByTestId("hold-colors");
+    await expect(hold).toHaveAttribute("data-top", "red");
+    await expect(hold).toContainText(/red on top and (yellow|white|green|blue) in front/);
+    await expect(page.getByTestId("setup-moves")).not.toContainText("Generating", { timeout: 15_000 });
+    await page.getByTestId("toggle-hint").click();
+    await expect(page.getByRole("img", { name: /T perm diagram.*The top face is all red/ })).toBeVisible();
+    await shot(page, "25-timed-red-top");
+    await page.getByTestId("timer-pad").focus();
+    await page.keyboard.down("Space");
+    await expect(phase(page)).toHaveAttribute("data-phase", "ready", { timeout: 2000 });
+    await page.keyboard.up("Space");
+    await page.waitForTimeout(500);
+    await page.keyboard.press("Space");
+    await page.keyboard.press("1");
+
+    await page.getByRole("link", { name: "Stats" }).click();
+    const table = page.getByTestId("color-table");
+    for (const col of tops) await expect(table).toContainText(col.charAt(0).toUpperCase() + col.slice(1));
+    // White: 3 answers from the white-only run plus any from the mixed run.
+    await expect(table.getByRole("row", { name: /White/ }).getByRole("cell").first()).toHaveText(/^\d+\/([3-9]|\d{2,})$/); // at least 3 answers
+    await expect(table.getByRole("row", { name: /Red/ }).getByRole("cell").nth(3)).toHaveText("1"); // one timed attempt with red on top
+    await shot(page, "26-stats-colours");
     net.assertLocalOnly();
   });
 

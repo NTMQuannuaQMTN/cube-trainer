@@ -1,6 +1,7 @@
+import { HOME_ORIENTATION, STICKER_COLORS, type StickerColor } from "../cube/colors";
 import { computeBreakdown } from "../review/markers";
 import type { Attempt, RecognitionAttempt, SolveReview } from "../storage/model";
-import { casesByGroup, type CaseGroupDef, type CaseSet } from "../training/cases";
+import { casesByGroup, getCase, type CaseGroupDef, type CaseSet } from "../training/cases";
 
 export function median(xs: readonly number[]): number | null {
   if (!xs.length) return null;
@@ -187,6 +188,47 @@ export function byAlgorithm(caseId: string, attempts: readonly Attempt[]) {
       tps: mean(ok.map(tpsOf)),
     };
   });
+}
+
+/** Top colour of a record; records from before colour neutrality were all yellow on top. */
+export const topOf = (r: { top?: StickerColor }): StickerColor => r.top ?? HOME_ORIENTATION.top;
+
+export interface ColorAnalysis {
+  color: StickerColor;
+  /** Recognition drill. */
+  answers: number;
+  correct: number;
+  accuracy: number | null;
+  /** Mean time of correct answers. */
+  recognitionMs: number | null;
+  /** Timed drill. */
+  attempts: number;
+  /** Mean of clean attempts. */
+  meanMs: number | null;
+  tps: number | null;
+}
+
+/** Results per top colour for one set, in the fixed colour order; only colours with data. */
+export function analyseByColor(set: CaseSet, input: Pick<AnalysisInput, "attempts" | "recognition">): ColorAnalysis[] {
+  const inSet = <T extends { caseId: string }>(xs: readonly T[]) => xs.filter((x) => getCase(x.caseId)?.set === set);
+  const recs = inSet(input.recognition);
+  const atts = inSet(input.attempts);
+  return STICKER_COLORS.map((color) => {
+    const r = recs.filter((x) => topOf(x) === color);
+    const right = r.filter((x) => x.correct);
+    const a = atts.filter((x) => topOf(x) === color);
+    const ok = a.filter((x) => x.status === "success");
+    return {
+      color,
+      answers: r.length,
+      correct: right.length,
+      accuracy: r.length ? right.length / r.length : null,
+      recognitionMs: mean(right.map((x) => x.durationMs)),
+      attempts: a.length,
+      meanMs: mean(ok.map((x) => x.durationMs)),
+      tps: mean(ok.map(tpsOf)),
+    };
+  }).filter((c) => c.answers > 0 || c.attempts > 0);
 }
 
 export const fmtMs = (ms: number) => `${(ms / 1000).toFixed(2)} s`;

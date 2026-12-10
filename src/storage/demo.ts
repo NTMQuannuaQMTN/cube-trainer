@@ -1,3 +1,4 @@
+import type { StickerColor } from "../cube/colors";
 import { algorithmKey, moveCount } from "../training/algorithms";
 import { getCase } from "../training/cases";
 import { emptyData, type AppData, type Attempt, type PracticeSession, type RecognitionAttempt, type SolveReview } from "./model";
@@ -73,7 +74,8 @@ export function buildDemoData(now = Date.now()): AppData {
     mk("demo-session-2", s2, "OLL-45", 1090, "success"),
   ];
   const s3 = now - 2 * day;
-  const rec = (n: number, caseId: string, answerId: string, ms: number): RecognitionAttempt => ({
+  // Half of the recognition answers were colour neutral (white on top).
+  const rec = (n: number, caseId: string, answerId: string, ms: number, top: StickerColor = "yellow", front: StickerColor = "green"): RecognitionAttempt => ({
     id: `demo-recognition-${n}`,
     sessionId: "demo-session-3",
     caseId,
@@ -81,14 +83,16 @@ export function buildDemoData(now = Date.now()): AppData {
     correct: caseId === answerId,
     durationMs: ms,
     timestamp: s3 + n * 15_000,
+    top,
+    front,
   });
   const recognition: RecognitionAttempt[] = [
     rec(1, "PLL-T", "PLL-T", 1240),
-    rec(2, "PLL-Jb", "PLL-T", 1870),
+    rec(2, "PLL-Jb", "PLL-T", 1870, "white", "red"),
     rec(3, "PLL-Ua", "PLL-Ua", 1510),
-    rec(4, "PLL-Ub", "PLL-Ua", 2050),
+    rec(4, "PLL-Ub", "PLL-Ua", 2050, "white", "blue"),
     rec(5, "PLL-Jb", "PLL-Jb", 1630),
-    rec(6, "PLL-Ub", "PLL-Ub", 1720),
+    rec(6, "PLL-Ub", "PLL-Ub", 1720, "white", "orange"),
   ];
   return {
     ...emptyData(),

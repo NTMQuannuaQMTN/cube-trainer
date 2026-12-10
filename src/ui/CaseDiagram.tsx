@@ -1,20 +1,10 @@
 import { useId, useMemo } from "react";
-import type { Face } from "../cube/cube";
+import { COLOR_HEX, HOME_MAP, type ColorMap } from "../cube/colors";
 import { bestPostAuf, colorAt, cyclesOf, GEOMETRY, llPermutation, TOP_VIEW, type Slot, type State } from "../cube/facelets";
 import type { TrainingCase } from "../training/cases";
 
-/** Real sticker colours (yellow on top, green in front). Not brand colours. */
-export const STICKER_COLORS: Record<Face, string> = {
-  U: "#ffd500", // yellow
-  D: "#ffffff", // white
-  F: "#00a651", // green
-  B: "#0b5fd6", // blue
-  R: "#ff7a00", // orange
-  L: "#d7192a", // red
-};
 /** Stickers that don't matter for an OLL case. */
 const IGNORED = "#4a4d55";
-export const COLOR_NAMES: Record<Face, string> = { U: "yellow", D: "white", F: "green", B: "blue", R: "orange", L: "red" };
 
 const SLOT_WORDS: Record<Slot, string> = {
   UBL: "back-left corner",
@@ -62,17 +52,19 @@ interface Props {
   size?: number;
   showArrows?: boolean;
   decorative?: boolean;
+  /** Colours as the cube is held (colour neutrality); default yellow top, green front. */
+  colors?: ColorMap;
 }
 
 /** Top view of the last layer (front at the bottom), drawn from the cube engine. */
-export function CaseDiagram({ c, state: given, size = 168, showArrows = true, decorative = false }: Props) {
+export function CaseDiagram({ c, state: given, size = 168, showArrows = true, decorative = false, colors = HOME_MAP }: Props) {
   const markerId = useId();
   const { stickers, arrows, label } = useMemo(() => {
     const state = given ?? c.state;
     const oll = c.set === "OLL";
     const fill = (i: number) => {
       const f = colorAt(state, i);
-      return oll ? (f === "U" ? STICKER_COLORS.U : IGNORED) : STICKER_COLORS[f];
+      return oll ? (f === "U" ? COLOR_HEX[colors.U] : IGNORED) : COLOR_HEX[colors[f]];
     };
     const out: { x: number; y: number; w: number; h: number; fill: string }[] = [];
     TOP_VIEW.u.forEach((idx, k) => {
@@ -88,7 +80,7 @@ export function CaseDiagram({ c, state: given, size = 168, showArrows = true, de
     let text: string;
     if (oll) {
       const up = TOP_VIEW.u.filter((i) => colorAt(state, i) === "U").length;
-      text = `${c.name}${c.nickname ? ` (${c.nickname})` : ""} diagram, viewed from above with the front at the bottom. Yellow marks stickers of the top colour; ${up} of 9 top stickers are yellow. Grey stickers don't matter for this case.`;
+      text = `${c.name}${c.nickname ? ` (${c.nickname})` : ""} diagram, viewed from above with the front at the bottom. Coloured stickers show the top colour (${colors.U}); ${up} of 9 top stickers are ${colors.U}. Grey stickers don't matter for this case.`;
     } else {
       const cycles = cyclesOf(llPermutation(bestPostAuf(state).state));
       for (const cycle of cycles) {
@@ -96,11 +88,11 @@ export function CaseDiagram({ c, state: given, size = 168, showArrows = true, de
         else cycle.forEach((slot, i) => arrowList.push({ from: slotCenter(slot), to: slotCenter(cycle[(i + 1) % cycle.length]!), both: false }));
       }
       if (!showArrows) arrowList = [];
-      const side = (idx: readonly number[]) => idx.map((i) => COLOR_NAMES[colorAt(state, i)]).join(", ");
-      text = `${c.name} diagram, viewed from above with the front at the bottom. The top face is all yellow. Arrows show where pieces go: ${describeCycles(cycles)}. Side colours — back: ${side(TOP_VIEW.back)}; front: ${side(TOP_VIEW.front)}.`;
+      const side = (idx: readonly number[]) => idx.map((i) => colors[colorAt(state, i)]).join(", ");
+      text = `${c.name} diagram, viewed from above with the front at the bottom. The top face is all ${colors.U}. Arrows show where pieces go: ${describeCycles(cycles)}. Side colours — back: ${side(TOP_VIEW.back)}; front: ${side(TOP_VIEW.front)}.`;
     }
     return { stickers: out, arrows: arrowList, label: text };
-  }, [c, given, showArrows]);
+  }, [c, given, showArrows, colors]);
 
   const shorten = (from: [number, number], to: [number, number], by: number): [number, number, number, number] => {
     const dx = to[0] - from[0];
@@ -156,7 +148,19 @@ function project([x, y, z]: readonly [number, number, number], scale: number): [
  * Isometric view of the cube from the front-right-top corner, as you would
  * hold it to recognise a case. Shows the U, F and R faces.
  */
-export function CubeIso({ state, size = 200, label, ollOnly = false }: { state: State; size?: number; label: string; ollOnly?: boolean }) {
+export function CubeIso({
+  state,
+  size = 200,
+  label,
+  ollOnly = false,
+  colors = HOME_MAP,
+}: {
+  state: State;
+  size?: number;
+  label: string;
+  ollOnly?: boolean;
+  colors?: ColorMap;
+}) {
   const polys = useMemo(() => {
     const scale = 30;
     const out: { points: string; fill: string }[] = [];
@@ -179,11 +183,11 @@ export function CubeIso({ state, size = 200, label, ollOnly = false }: { state: 
       });
       const f = colorAt(state, i);
       const inLL = g.pos[1] === 1;
-      const fill = ollOnly ? (f === "U" ? STICKER_COLORS.U : inLL ? IGNORED : "#2c2f35") : STICKER_COLORS[f];
+      const fill = ollOnly ? (f === "U" ? COLOR_HEX[colors.U] : inLL ? IGNORED : "#2c2f35") : COLOR_HEX[colors[f]];
       out.push({ points: pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "), fill });
     });
     return out;
-  }, [state, ollOnly]);
+  }, [state, ollOnly, colors]);
   const r = 1.5 * 30;
   const w = 2 * r * COS30 * 2 + 10;
   return (

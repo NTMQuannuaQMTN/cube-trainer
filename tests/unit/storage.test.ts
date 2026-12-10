@@ -136,6 +136,24 @@ describe("versioned storage", () => {
     expect(res.data.attempts.map((a) => a.id)).toEqual(["a1"]);
   });
 
+  it("keeps colour-neutral orientation on records and drops impossible ones", () => {
+    const store = new MemoryStore();
+    const d = sample() as unknown as Record<string, Record<string, unknown>[]>;
+    const base = d.recognition![0]!;
+    d.recognition!.push({ ...base, id: "q2", top: "white", front: "red" });
+    d.recognition!.push({ ...base, id: "q3", top: "yellow", front: "white" }); // impossible
+    d.recognition!.push({ ...base, id: "q4", top: "pink", front: "green" }); // unknown colour
+    d.attempts!.push({ ...d.attempts![0]!, id: "a9", top: "blue", front: "orange" });
+    store.setItem(USER_KEY, JSON.stringify(d));
+    const res = loadData(store, "user");
+    expect(res.status).toEqual({ kind: "repaired", dropped: 2 });
+    expect(res.data.recognition.map((r) => [r.id, r.top, r.front])).toEqual([
+      ["q1", undefined, undefined],
+      ["q2", "white", "red"],
+    ]);
+    expect(res.data.attempts.find((a) => a.id === "a9")).toMatchObject({ top: "blue", front: "orange" });
+  });
+
   it("rejects unknown marker names and case labels", () => {
     const store = new MemoryStore();
     const d = sample();

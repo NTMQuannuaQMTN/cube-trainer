@@ -94,7 +94,8 @@ export function toFaceletString(state: State): string {
 export const isIdentity = (state: State) => state.every((v, i) => v === i);
 
 const CENTERS = [4, 13, 22, 31, 40, 49];
-const ROTATIONS: readonly string[] = ["", "y", "y2", "y'"].flatMap((y) =>
+/** The 24 whole-cube rotations, as move strings ("" is the identity). */
+export const ROTATIONS: readonly string[] = ["", "y", "y2", "y'"].flatMap((y) =>
   ["", "x", "x2", "x'", "z", "z'"].map((r) => `${r} ${y}`.trim()),
 );
 

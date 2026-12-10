@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { fmtMs, fmtTps, mean, tpsOf } from "../../coach/stats";
+import { colorMapFor, COLOR_HEX, randomOrientation, type Orientation, type StickerColor } from "../../cube/colors";
 import { fromAlg, normalizeRotation } from "../../cube/facelets";
 import { hrefFor, navigate } from "../../state/router";
 import { chosenAlg, knownAlgs } from "../../state/selectors";
@@ -32,13 +33,25 @@ interface Item {
   key: number;
   caseId: string;
   setup: Promise<GeneratedSetup>;
+  /** How to hold the cube before applying the setup (colour neutrality). */
+  view: Orientation;
 }
 
 type SetupState = { kind: "loading" } | { kind: "ready"; setup: GeneratedSetup } | { kind: "error"; message: string };
 
 const fmtClock = (ms: number) => (ms / 1000).toFixed(2);
 
-export function TimedDrill({ selection, probability, active }: { selection: string[]; probability: Probability; active: boolean }) {
+export function TimedDrill({
+  selection,
+  probability,
+  tops,
+  active,
+}: {
+  selection: string[];
+  probability: Probability;
+  tops: StickerColor[];
+  active: boolean;
+}) {
   const { data, recordAttempt, update } = useStore();
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -48,8 +61,8 @@ export function TimedDrill({ selection, probability, active }: { selection: stri
     const c = getCase(caseId)!;
     const setup = makeSetup(c, knownAlgs(dataRef.current, c));
     setup.catch(() => {}); // handled where it's shown
-    return { key: ++keyRef.current, caseId, setup };
-  }, []);
+    return { key: ++keyRef.current, caseId, setup, view: randomOrientation(tops) };
+  }, [tops]);
 
   const [item, setItem] = useState<Item>(() => makeItem(pickNext(selection, null, probability)));
   const nextRef = useRef<Item | null>(null);
@@ -100,6 +113,8 @@ export function TimedDrill({ selection, probability, active }: { selection: stri
           setup: setupState.kind === "ready" ? setupState.setup.moves : null,
           durationMs: state.durationMs,
           status: k as AttemptStatus,
+          top: item.view.top,
+          front: item.view.front,
         },
         selection,
       );
@@ -108,7 +123,7 @@ export function TimedDrill({ selection, probability, active }: { selection: stri
       advance();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, c, alg.alg, setupState, selection, recordAttempt, send],
+    [state, c, alg.alg, setupState, selection, recordAttempt, send, item.view],
   );
   verdictRef.current = resolve;
 
@@ -140,8 +155,18 @@ export function TimedDrill({ selection, probability, active }: { selection: stri
       <div className="trainer-layout">
         <div className="card case-card" aria-live="polite">
           <ol className="steps">
-            <li>
-              Hold your cube <strong>solved</strong>, yellow on top and green in front.
+            <li data-testid="hold-colors" data-top={item.view.top} data-front={item.view.front}>
+              Hold your cube <strong>solved</strong>,{" "}
+              <span className="hold-line">
+                <span className="swatch" style={{ background: COLOR_HEX[item.view.top] }} aria-hidden="true" />
+                <strong>{item.view.top}</strong> on top
+              </span>{" "}
+              and{" "}
+              <span className="hold-line">
+                <span className="swatch" style={{ background: COLOR_HEX[item.view.front] }} aria-hidden="true" />
+                <strong>{item.view.front}</strong> in front
+              </span>
+              .
             </li>
             <li>
               Apply this setup:
@@ -185,7 +210,7 @@ export function TimedDrill({ selection, probability, active }: { selection: stri
             </button>
             <div id="case-hint" hidden={!showHint}>
               <div className="case-top">
-                {setupView ? <CaseDiagram c={c} state={setupView} size={150} /> : <CaseDiagram c={c} size={150} />}
+                <CaseDiagram c={c} state={setupView ?? undefined} size={150} colors={colorMapFor(item.view)} />
                 <div>
                   <h2 className="case-name" data-testid="current-case">
                     {c.name}

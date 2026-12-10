@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { analyseSet, fmtMs, fmtPct, fmtTps, mean, type CaseAnalysis } from "../../coach/stats";
+import { analyseByColor, analyseSet, fmtMs, fmtPct, fmtTps, mean, type CaseAnalysis } from "../../coach/stats";
+import { capitalise, COLOR_HEX, STICKER_COLORS, type StickerColor } from "../../cube/colors";
 import { hrefFor } from "../../state/router";
 import { chosenAlg, statusOf } from "../../state/selectors";
 import { useStore } from "../../state/store";
@@ -14,21 +15,41 @@ interface Props {
   set: CaseSet;
   mode: TrainMode;
   probability: Probability;
+  /** Colours the cube may be held with on top (colour neutrality). */
+  tops: StickerColor[];
   selection: string[];
-  onChange: (p: { set?: CaseSet; mode?: TrainMode; probability?: Probability; selection?: string[] }) => void;
+  onChange: (p: { set?: CaseSet; mode?: TrainMode; probability?: Probability; selection?: string[]; tops?: StickerColor[] }) => void;
   onStart: () => void;
 }
 
 export const STATUS_LABEL: Record<LearningStatus, string> = { unlearned: "Unlearned", learning: "Learning", finished: "Finished" };
 export const STATUS_TONE = { unlearned: "neutral", learning: "warning", finished: "success" } as const;
 
-export function ChooseCases({ set, mode, probability, selection, onChange, onStart }: Props) {
+const TOP_PRESETS: { label: string; tops: StickerColor[] }[] = [
+  { label: "Yellow only", tops: ["yellow"] },
+  { label: "Yellow & white", tops: ["yellow", "white"] },
+  { label: "Any colour", tops: [...STICKER_COLORS] },
+];
+
+export function ChooseCases({ set, mode, probability, tops, selection, onChange, onStart }: Props) {
   const { data, setStatus } = useStore();
   const groups = useMemo(
     () => analyseSet(set, { attempts: data.attempts, recognition: data.recognition, reviews: data.reviews }),
     [set, data.attempts, data.recognition, data.reviews],
   );
   const all = groups.flatMap((g) => g.cases);
+  const byColor = useMemo(() => analyseByColor(set, data), [set, data]);
+  const toggleTop = (col: StickerColor) => {
+    const next = tops.includes(col) ? tops.filter((t) => t !== col) : [...tops, col];
+    if (next.length) onChange({ tops: STICKER_COLORS.filter((t) => next.includes(t)) });
+  };
+  const colorNote = (col: StickerColor) => {
+    const st = byColor.find((x) => x.color === col);
+    if (!st) return null;
+    if (mode === "recognition") return st.answers ? `${fmtPct(st.accuracy!)}${st.recognitionMs !== null ? ` · ${fmtMs(st.recognitionMs)}` : ""}` : null;
+    return st.meanMs !== null ? fmtMs(st.meanMs) : null;
+  };
+  const neutral = tops.length > 1 || tops[0] !== "yellow";
   const selected = new Set(selection);
   const setSel = (ids: Iterable<string>) => {
     const s = new Set(ids);
@@ -92,11 +113,58 @@ export function ChooseCases({ set, mode, probability, selection, onChange, onSta
             </button>
           </div>
         </div>
+        <div className="top-colors">
+          <span className="field-label" id="top-colors-label">
+            Top colour
+          </span>
+          <div className="swatches" role="group" aria-labelledby="top-colors-label">
+            {STICKER_COLORS.map((col) => {
+              const on = tops.includes(col);
+              const note = colorNote(col);
+              return (
+                <button
+                  key={col}
+                  type="button"
+                  className="swatch-btn"
+                  aria-pressed={on}
+                  aria-disabled={on && tops.length === 1 ? true : undefined}
+                  title={on && tops.length === 1 ? "Keep at least one top colour" : `${on ? "Don't use" : "Also use"} ${col} on top`}
+                  onClick={() => toggleTop(col)}
+                  data-testid={`top-${col}`}
+                >
+                  <span className="swatch" style={{ background: COLOR_HEX[col] }} aria-hidden="true" />
+                  {capitalise(col)}
+                  {note && <span className="muted small mono">{note}</span>}
+                </button>
+              );
+            })}
+          </div>
+          <div className="row-actions">
+            {TOP_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-pressed={p.tops.length === tops.length && p.tops.every((t) => tops.includes(t))}
+                onClick={() => onChange({ tops: p.tops })}
+                data-testid={`top-preset-${p.label.toLowerCase().replace(/[^a-z]+/g, "-")}`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <p className="muted small mode-explain">
           {mode === "timed"
             ? "Timed execution: apply a generated setup to your cube, then time yourself recognising and solving the case. TPS uses your chosen algorithm's move count."
             : "Recognition: the case appears on screen from a random angle; name it as fast as you can. No cube needed."}{" "}
-          {probability === "realistic" ? "Cases come up as often as in real solves." : "Each selected case comes up equally often."}
+          {probability === "realistic" ? "Cases come up as often as in real solves." : "Each selected case comes up equally often."}{" "}
+          {neutral
+            ? mode === "timed"
+              ? `Colour neutral: before each setup you're told which colour to hold on top (${tops.join(", ")}) and which in front.`
+              : `Colour neutral: each case is shown with ${tops.length === 1 ? tops[0] : `one of ${tops.join(", ")}`} on top and a matching colour in front, as if you held the cube that way.`
+            : "Yellow on top, green in front."}
+          {byColor.length > 0 && ` Numbers under each colour are your ${mode === "recognition" ? "recognition accuracy and mean correct time" : "mean clean drill time"} with it on top.`}
         </p>
       </div>
 
@@ -224,6 +292,7 @@ export function ChooseCases({ set, mode, probability, selection, onChange, onSta
       <div className="start-bar" role="region" aria-label="Start training">
         <span>
           <strong>{selection.length}</strong> {set} case{selection.length === 1 ? "" : "s"} selected · {mode === "timed" ? "Timed execution" : "Recognition"} · {probability === "realistic" ? "Realistic" : "Balanced"}
+          {neutral && ` · ${tops.length === 6 ? "Any colour" : tops.map(capitalise).join(" / ")} on top`}
         </span>
         <button type="button" className="btn btn-primary btn-lg" disabled={!selection.length || (mode === "recognition" && selection.length < 2)} onClick={onStart} data-testid="start-training">
           Start training
