@@ -1,5 +1,5 @@
 import type { StickerColor } from "../cube/colors";
-import type { Markers, Skips, VideoMeta } from "../review/markers";
+import type { BoundaryId, Markers, Skips, VideoMeta } from "../review/markers";
 import type { CaseLabel } from "../training/cases";
 
 export interface SolveReview {
@@ -9,6 +9,8 @@ export interface SolveReview {
   /** Metadata of the local video file. null for demo samples (no footage). */
   video: VideoMeta | null;
   markers: Markers;
+  /** Marks filled in from motion suggestions that the user hasn't kept or changed yet. Absent = none. */
+  autoMarks?: BoundaryId[];
   skips: Skips;
   /** Manually identified OLL case of the solve (case ids look like "OLL-27"). */
   oll: CaseLabel;

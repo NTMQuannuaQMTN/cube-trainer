@@ -174,6 +174,21 @@ describe("versioned storage", () => {
     ]);
   });
 
+  it("keeps suggested-mark flags only for marks that exist", () => {
+    const store = new MemoryStore();
+    const d = sample() as unknown as Record<string, Record<string, unknown>[]>;
+    const base = d.reviews![0]!;
+    d.reviews!.push({ ...base, id: "r2", markers: { start: 1, cross: 2 }, autoMarks: ["cross", "oll", "bogus"] });
+    d.reviews!.push({ ...base, id: "r3", markers: { start: 1 }, autoMarks: "cross" });
+    store.setItem(USER_KEY, JSON.stringify(d));
+    const res = loadData(store, "user");
+    expect(res.data.reviews.map((r) => [r.id, r.autoMarks])).toEqual([
+      ["r1", undefined],
+      ["r2", ["cross"]],
+      ["r3", undefined],
+    ]);
+  });
+
   it("rejects unknown marker names and case labels", () => {
     const store = new MemoryStore();
     const d = sample();

@@ -1,11 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
+import { MOTION_PLAN } from "./make-fixture-video";
 import { join } from "node:path";
 
 const ARTIFACTS = join(process.cwd(), "tests/e2e/.artifacts");
 const VIDEO = join(ARTIFACTS, "synthetic-solve.webm");
 const RENAMED = join(ARTIFACTS, "renamed-copy.webm");
 const PORTRAIT = join(ARTIFACTS, "portrait-solve.webm");
+const MOTION = join(ARTIFACTS, "motion-solve.webm");
 const SHOTS = process.env.SCREENSHOT_DIR ?? join(ARTIFACTS, "screenshots");
 mkdirSync(SHOTS, { recursive: true });
 
@@ -117,7 +119,7 @@ test.describe("desktop journey", () => {
     await expect(row(page, "Pair 3")).toContainText("unknown");
     await expect(row(page, "Pair 4")).toContainText("unknown");
     await expect(row(page, "Total solve")).toContainText("7.10 s");
-    await expect(page.getByText("Manually marked estimates")).toBeVisible();
+    await expect(page.getByText("Estimates from your marks")).toBeVisible();
 
     // OLL and PLL cases chosen manually (grouped selectors).
     await page.getByLabel("PLL case").selectOption("PLL-Jb");
@@ -363,6 +365,56 @@ test.describe("desktop journey", () => {
     await expect(input).toHaveValue("");
     await expect(row(page, "Scramble")).toContainText("not entered");
     await shot(page, "28-review-scramble-entry");
+    net.assertLocalOnly();
+  });
+
+  test("motion suggestions fill marks for the user to check", async ({ page }) => {
+    const net = watchNetwork(page);
+    await page.goto("/");
+    await page.getByTestId("new-video-input").setInputFiles(MOTION);
+    await expect(page.getByTestId("review-video")).toBeVisible();
+    await page.getByTestId("suggest-scan").click();
+    await expect(page.getByRole("status").filter({ hasText: /Watching the video for movement/ })).toBeVisible();
+    const list = page.getByTestId("suggest-list");
+    await expect(list).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("motion-strip")).toBeVisible();
+
+    // The clip's recording starts a moment before its drawing does, so compare gaps between
+    // suggestions with the gaps in the clip's plan rather than absolute times.
+    const ids = ["start", "cross", "pair1", "pair2", "pair3", "f2l", "oll", "end"];
+    const times = await Promise.all(ids.map(async (id) => Number(await list.locator(`li[data-boundary="${id}"]`).getAttribute("data-time"))));
+    const planned = [MOTION_PLAN.start, ...MOTION_PLAN.pauses.map(([a]) => a), MOTION_PLAN.end];
+    for (let i = 1; i < ids.length; i++) {
+      expect(times[i]! - times[i - 1]!, `${ids[i - 1]} → ${ids[i]}`).toBeCloseTo(planned[i]! - planned[i - 1]!, 0);
+      expect(Math.abs(times[i]! - times[i - 1]! - (planned[i]! - planned[i - 1]!)), `${ids[i - 1]} → ${ids[i]}`).toBeLessThan(0.35);
+    }
+    const offset = times[0]! - planned[0]!;
+    expect(offset).toBeGreaterThan(-0.2);
+    expect(offset).toBeLessThan(1.5);
+
+    // Mark the start by hand first: filling never overwrites it.
+    await seekTo(page, times[0]! + 0.1);
+    await page.getByTestId("mark-next").click();
+    await page.getByTestId("suggest-fill").click();
+    await expect(page.getByRole("status").filter({ hasText: "7 marks filled in" })).toBeVisible();
+    await expect(page.locator('.marker-row[data-suggested="true"]')).toHaveCount(7);
+    await expect(page.locator('[data-boundary="start"]').first()).not.toHaveAttribute("data-suggested", "true");
+    await expect(page.getByTestId("suggest-fill")).toBeDisabled();
+    await expect(row(page, "Total solve")).toContainText(/\d+\.\d\d s/);
+    await expect(page.getByTestId("unchecked-suggestions")).toContainText("7 marks are still unchecked suggestions");
+    await shot(page, "29-review-suggested-marks");
+
+    // Keep one as is, move another: both stop being "suggested".
+    await page.getByRole("button", { name: "Keep suggested time for Cross complete" }).click();
+    await expect(page.locator('.marker-row[data-boundary="cross"]')).not.toHaveAttribute("data-suggested", "true");
+    await seekTo(page, times[6]! + 0.05);
+    await page.getByRole("button", { name: /^Mark OLL complete at/ }).click();
+    await expect(page.locator('.marker-row[data-boundary="oll"]')).not.toHaveAttribute("data-suggested", "true");
+    await expect(page.getByTestId("unchecked-suggestions")).toContainText("5 marks are");
+
+    // Flags survive a reload.
+    await page.reload();
+    await expect(page.locator('.marker-row[data-suggested="true"]')).toHaveCount(5);
     net.assertLocalOnly();
   });
 
@@ -647,6 +699,12 @@ test.describe("mobile", () => {
     await markNextAt(page, 1.5, "Cross complete");
     expect(await noOverflow()).toBe(true);
     await shot(page, "03-review");
+    // Motion suggestions fit the phone screen too (this clip isn't solve-like, so either result is fine).
+    await page.getByTestId("suggest-scan").tap();
+    await expect(page.getByTestId("suggest-list").or(page.getByText("No suggestions"))).toBeVisible({ timeout: 30_000 });
+    expect(await noOverflow()).toBe(true);
+    await page.getByTestId("suggest-card").scrollIntoViewIfNeeded();
+    await page.getByTestId("suggest-card").screenshot({ path: join(SHOTS, "mobile-10-suggestions.png") });
     await page.getByRole("link", { name: /Next step/ }).tap();
     expect(await noOverflow()).toBe(true);
     await expect(page.getByTestId("primary-rec")).toHaveAttribute("data-rule", "complete-review");

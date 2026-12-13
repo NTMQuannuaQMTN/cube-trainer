@@ -74,6 +74,12 @@ function parseLabel(v: unknown, set: CaseSet): CaseLabel | null {
   return null;
 }
 
+function autoMarksOf(v: unknown, markers: Markers): { autoMarks?: BoundaryId[] } {
+  if (!Array.isArray(v)) return {};
+  const ids = BOUNDARY_ORDER.filter((b) => v.includes(b) && markers[b] !== undefined);
+  return ids.length ? { autoMarks: ids } : {};
+}
+
 function parseReview(v: unknown): SolveReview | null {
   if (!isObj(v) || !isStr(v.id) || !isNum(v.createdAt) || !isNum(v.updatedAt)) return null;
   let video: SolveReview["video"] = null;
@@ -102,6 +108,8 @@ function parseReview(v: unknown): SolveReview | null {
     sample: v.sample === true,
     // An unreadable scramble is dropped on its own; the review's marks are kept.
     ...(isStoredScramble(v.scramble) ? { scramble: v.scramble } : {}),
+    // Suggested-mark flags only make sense for marks that exist; anything else is ignored.
+    ...autoMarksOf(v.autoMarks, markers),
   };
 }
 

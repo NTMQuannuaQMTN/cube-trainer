@@ -27,6 +27,8 @@ import { casesByGroup, labelText, type CaseLabel, type CaseSet } from "../traini
 import { Badge, fmtDate, Icon, Notice } from "../ui/common";
 import { isInteractiveTarget } from "../timer/timerMachine";
 import { ScrambleCard } from "./review/ScrambleCard";
+import { SuggestCard } from "./review/SuggestCard";
+import { fillFromSuggestions } from "../review/motion";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 
@@ -134,7 +136,7 @@ export function ReviewView({ params, active }: { params: URLSearchParams; active
       <header className="view-header">
         <div>
           <h1 id="review-title">Review a solve</h1>
-          <p className="lede">Mark phase boundaries by hand while you watch. All times are manual estimates.</p>
+          <p className="lede">Mark phase boundaries while you watch, or start from suggestions found in the video's movement. All times are estimates for you to check.</p>
         </div>
         {review && (
           <button type="button" className="btn btn-secondary" onClick={() => navigate("review", { new: "1" })}>
@@ -394,6 +396,21 @@ function ActiveReview(p: ActiveProps) {
     }
   }, [interval, video, seek]);
 
+  /** Remove ids from the "still a suggestion" list (they've been kept, changed or removed). */
+  const unflag = (r: SolveReview, ids: BoundaryId[]): SolveReview => {
+    if (!r.autoMarks) return r;
+    const left = r.autoMarks.filter((b) => !ids.includes(b) && r.markers[b] !== undefined);
+    const { autoMarks: _old, ...rest } = r;
+    return left.length ? { ...rest, autoMarks: left } : rest;
+  };
+  const fillSuggestions = (suggestions: typeof review.markers) => {
+    const res = fillFromSuggestions(review.markers, review.skips, suggestions, duration);
+    if (res.filled.length) {
+      patch((r) => ({ ...r, markers: res.markers, autoMarks: [...new Set([...(r.autoMarks ?? []), ...res.filled])], confirmedAt: null }));
+    }
+    return { filled: res.filled.length, conflicts: res.conflicts.length };
+  };
+
   const setMarker = (id: BoundaryId, t: number) => {
     const err = validateMarker(review.markers, review.skips, id, t, duration);
     if (err) {
@@ -401,7 +418,7 @@ function ActiveReview(p: ActiveProps) {
       return false;
     }
     const rounded = Math.round(t * 1000) / 1000;
-    patch((r) => ({ ...r, markers: { ...r.markers, [id]: rounded }, confirmedAt: null }));
+    patch((r) => unflag({ ...r, markers: { ...r.markers, [id]: rounded }, confirmedAt: null }, [id]));
     setMessage({ tone: "success", text: `${boundaryLabel(id)} marked at ${formatTime(rounded)}.` });
     return true;
   };
@@ -409,7 +426,7 @@ function ActiveReview(p: ActiveProps) {
     patch((r) => {
       const m = { ...r.markers };
       delete m[id];
-      return { ...r, markers: m, confirmedAt: null };
+      return unflag({ ...r, markers: m, confirmedAt: null }, [id]);
     });
     setMessage({ tone: "info", text: `${boundaryLabel(id)} removed.` });
   };
@@ -419,14 +436,14 @@ function ActiveReview(p: ActiveProps) {
     if (dropped.length) {
       setMessage({ tone: "info", text: `${dropped.map(boundaryLabel).join(", ")} mark removed: it now equals the previous boundary because the stage is skipped.` });
     }
-    patch((r) => ({
+    patch((r) => unflag({
       ...r,
       skips,
       markers: applySkipChange(r.markers, skips),
       oll: skips.oll ? { kind: "skip" } : r.oll.kind === "skip" ? { kind: "unknown" } : r.oll,
       pll: skips.pll ? { kind: "skip" } : r.pll.kind === "skip" ? { kind: "unknown" } : r.pll,
       confirmedAt: null,
-    }));
+    }, []));
   };
   const setLabel = (set: CaseSet, label: CaseLabel) => {
     const k = set === "OLL" ? "oll" : "pll";
@@ -526,6 +543,9 @@ function ActiveReview(p: ActiveProps) {
               Keys (when not typing): <kbd>K</kbd>/<kbd>Space</kbd> play/pause · <kbd>J</kbd>/<kbd>L</kbd> ∓1 s · <kbd>,</kbd>/<kbd>.</kbd> or <kbd>←</kbd>/<kbd>→</kbd> ∓0.1 s
             </p>
           </div>
+        ) : null}
+        {video ? (
+          <SuggestCard videoUrl={video.url} markers={review.markers} skips={review.skips} time={time} duration={duration} onSeek={seek} onFill={fillSuggestions} />
         ) : review.sample ? (
           <div className="card no-video">
             <Badge tone="info">Sample review</Badge>
@@ -590,7 +610,7 @@ function ActiveReview(p: ActiveProps) {
         <div className="card">
           <div className="card-head">
             <h2>Phase boundaries</h2>
-            <Badge tone="info">Manual marks</Badge>
+            <Badge tone="info">You set these</Badge>
           </div>
           {message && (
             <Notice tone={message.tone} role={message.tone === "mistake" ? "alert" : "status"}>
@@ -632,6 +652,8 @@ function ActiveReview(p: ActiveProps) {
                 onGoTo={video ? (t) => seek(t) : undefined}
                 onSet={(t) => setMarker(b.id, t)}
                 onRemove={() => removeMarker(b.id)}
+                suggested={review.autoMarks?.includes(b.id) ?? false}
+                onKeep={() => patch((r) => unflag(r, [b.id]))}
               />
             ))}
           </ol>
@@ -712,6 +734,8 @@ function MarkerRow(props: {
   onGoTo?: (t: number) => void;
   onSet: (t: number) => boolean;
   onRemove: () => void;
+  suggested: boolean;
+  onKeep: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -731,11 +755,12 @@ function MarkerRow(props: {
   }
   const marked = props.value !== undefined;
   return (
-    <li className={`marker-row ${marked ? "is-marked" : ""}`} data-boundary={props.id}>
+    <li className={`marker-row ${marked ? "is-marked" : ""} ${marked && props.suggested ? "is-suggested" : ""}`} data-boundary={props.id} data-suggested={marked && props.suggested ? "true" : undefined}>
       <div className="marker-label">
         {marked ? <Icon name="check" size={16} /> : <span className="dot" aria-hidden="true" />}
         <span>{props.label}</span>
         {props.optional && <span className="muted small">optional</span>}
+        {marked && props.suggested && <Badge tone="warning">Suggested</Badge>}
       </div>
       {editing ? (
         <form
@@ -776,6 +801,11 @@ function MarkerRow(props: {
             {props.canMarkNow && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={props.onMarkNow} aria-label={`Mark ${props.label} at ${formatTime(props.now)}`}>
                 {marked ? "Re-mark" : "Mark"}
+              </button>
+            )}
+            {marked && props.suggested && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={props.onKeep} aria-label={`Keep suggested time for ${props.label}`}>
+                Keep
               </button>
             )}
             {marked && props.onGoTo && (
@@ -825,10 +855,10 @@ function BreakdownCard({ review, breakdown: b }: { review: SolveReview; breakdow
     <div className="card" aria-labelledby="breakdown-title">
       <div className="card-head">
         <h2 id="breakdown-title">Phase breakdown</h2>
-        <Badge tone="warning">Manually marked estimates</Badge>
+        <Badge tone="warning">Estimates from your marks</Badge>
       </div>
       <p className="muted small">
-        Calculated only from your marks. Accuracy depends on where you clicked and the video's frame rate. Nothing is detected automatically, and recognition time is not separated from turning.
+        Calculated only from your marks. Accuracy depends on where you clicked and the video's frame rate. Suggested marks come from movement alone (the cube itself isn't recognised), and recognition time is not separated from turning.
       </p>
       <table className="breakdown" data-testid="breakdown">
         <tbody>
@@ -901,6 +931,11 @@ function ConfirmCard({ review, breakdown, onConfirm }: { review: SolveReview; br
         </p>
       ) : (
         <p>Check the breakdown and PLL case, then confirm.</p>
+      )}
+      {review.autoMarks && review.autoMarks.length > 0 && (
+        <p className="small warn-text" data-testid="unchecked-suggestions">
+          {review.autoMarks.length} {review.autoMarks.length === 1 ? "mark is" : "marks are"} still unchecked suggestions: {review.autoMarks.map(boundaryLabel).join(", ")}.
+        </p>
       )}
       <button
         type="button"
