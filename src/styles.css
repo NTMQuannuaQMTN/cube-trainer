@@ -194,8 +194,11 @@ select, input[type="text"], .marker-edit input {
 .review-side { grid-area: side; }
 .review-main, .review-side { display: flex; flex-direction: column; gap: 1.25rem; }
 .player-card { display: flex; flex-direction: column; gap: 0.75rem; }
-.video-frame { background: #000; border-radius: var(--radius-sm); overflow: hidden; aspect-ratio: 16 / 9; display: grid; place-items: center; }
-.video-frame video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.player-card { --video-max-h: min(72vh, 720px); }
+/* The frame takes the video's own shape (--ar = width ÷ height), capped in height so
+   portrait clips stay on screen; the video is fitted inside, never cropped. */
+.video-frame { --ar: 1.7778; position: relative; background: #000; border-radius: var(--radius-sm); overflow: hidden; aspect-ratio: var(--ar); width: min(100%, calc(var(--video-max-h) * var(--ar))); margin-inline: auto; }
+.video-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .controls-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
 .time-readout { font-family: var(--mono); font-size: 1.05rem; font-variant-numeric: tabular-nums; min-width: 9.5rem; }
 .shortcuts { margin: 0; }
@@ -492,3 +495,14 @@ select, input[type="text"], .marker-edit input {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Scramble (review) */
+.scramble-form { display: flex; flex-direction: column; gap: 0.5rem; }
+.scramble-input { width: 100%; resize: vertical; min-height: 3.2rem; padding: 0.55rem 0.7rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2, transparent); color: inherit; font-size: 0.95rem; line-height: 1.45; }
+.scramble-input[aria-invalid="true"] { border-color: var(--red-text); }
+.scramble-text { margin: 0 0 0.5rem; font-size: 1rem; line-height: 1.5; word-spacing: 0.15em; overflow-wrap: anywhere; }
+.cube-net { display: block; width: 100%; max-width: 260px; height: auto; margin: 0.25rem 0 0.5rem; }
+.warn-text { color: var(--warning); margin: 0 0 0.5rem; }
+.list-row > div:has(> .row-scramble) { min-width: 0; }
+.row-scramble { margin-top: 0.3rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.breakdown-scramble { overflow-wrap: anywhere; }

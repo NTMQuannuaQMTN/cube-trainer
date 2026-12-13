@@ -16,6 +16,7 @@ export function buildDemoData(now = Date.now()): AppData {
     markers: SolveReview["markers"],
     oll: SolveReview["oll"],
     pll: SolveReview["pll"],
+    scramble?: string,
   ): SolveReview => ({
     id,
     createdAt: now - daysAgo * day,
@@ -27,9 +28,10 @@ export function buildDemoData(now = Date.now()): AppData {
     pll,
     confirmedAt: now - daysAgo * day,
     sample: true,
+    ...(scramble ? { scramble } : {}),
   });
   const reviews: SolveReview[] = [
-    review("demo-review-1", 6, { start: 1.2, cross: 4.1, pair1: 7.0, f2l: 17.9, oll: 21.0, end: 24.6 }, { kind: "case", id: "OLL-27" }, { kind: "case", id: "PLL-T" }),
+    review("demo-review-1", 6, { start: 1.2, cross: 4.1, pair1: 7.0, f2l: 17.9, oll: 21.0, end: 24.6 }, { kind: "case", id: "OLL-27" }, { kind: "case", id: "PLL-T" }, "D2 F2 U' B2 R2 U F2 D' L2 U2 R' B' D' F' L' U F2 R' B U'"),
     review("demo-review-2", 3, { start: 0.8, cross: 3.3, pair1: 6.1, pair2: 9.2, pair3: 12.0, f2l: 14.6, oll: 17.4, end: 21.1 }, { kind: "case", id: "OLL-45" }, { kind: "unknown" }),
     review("demo-review-3", 1, { start: 1.0, cross: 3.6, pair1: 6.2, pair2: 8.9, pair3: 11.9, f2l: 14.2, oll: 17.1, end: 20.6 }, { kind: "unknown" }, { kind: "case", id: "PLL-Jb" }),
   ];

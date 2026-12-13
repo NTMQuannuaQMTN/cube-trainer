@@ -154,6 +154,26 @@ describe("versioned storage", () => {
     expect(res.data.attempts.find((a) => a.id === "a9")).toMatchObject({ top: "blue", front: "orange" });
   });
 
+  it("keeps a typed scramble and drops only an unreadable one", () => {
+    const store = new MemoryStore();
+    const d = sample() as unknown as Record<string, Record<string, unknown>[]>;
+    const base = d.reviews![0]!;
+    d.reviews!.push({ ...base, id: "r2", scramble: "R U2 F' L D2" });
+    d.reviews!.push({ ...base, id: "r3", scramble: "r u2 x" }); // not face turns
+    d.reviews!.push({ ...base, id: "r4", scramble: "R  U2'" }); // not in stored (normal) form
+    d.reviews!.push({ ...base, id: "r5", scramble: 42 });
+    store.setItem(USER_KEY, JSON.stringify(d));
+    const res = loadData(store, "user");
+    expect(res.status.kind).toBe("ok");
+    expect(res.data.reviews.map((r) => [r.id, r.scramble])).toEqual([
+      ["r1", undefined],
+      ["r2", "R U2 F' L D2"],
+      ["r3", undefined],
+      ["r4", undefined],
+      ["r5", undefined],
+    ]);
+  });
+
   it("rejects unknown marker names and case labels", () => {
     const store = new MemoryStore();
     const d = sample();

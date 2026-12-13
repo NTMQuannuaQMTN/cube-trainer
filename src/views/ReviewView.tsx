@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import {
   applySkipChange,
   BOUNDARIES,
@@ -26,6 +26,7 @@ import { newId, type SolveReview } from "../storage/model";
 import { casesByGroup, labelText, type CaseLabel, type CaseSet } from "../training/cases";
 import { Badge, fmtDate, Icon, Notice } from "../ui/common";
 import { isInteractiveTarget } from "../timer/timerMachine";
+import { ScrambleCard } from "./review/ScrambleCard";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 
@@ -242,6 +243,11 @@ function SavedReviews({ reviews, attachedId, onDelete, bare }: { reviews: SolveR
                     <Badge tone="neutral">PLL: {labelText(r.pll, "PLL")}</Badge>
                     {attachedId === r.id && <Badge tone="selected">Video attached</Badge>}
                   </div>
+                  {r.scramble && (
+                    <div className="mono small muted row-scramble" title={r.scramble}>
+                      {r.scramble}
+                    </div>
+                  )}
                 </div>
                 <div className="row-actions">
                   {confirming === r.id ? (
@@ -296,6 +302,8 @@ function ActiveReview(p: ActiveProps) {
   const [rate, setRate] = useState(1);
   const [message, setMessage] = useState<{ tone: "mistake" | "success" | "info"; text: string } | null>(null);
   const [includePairs, setIncludePairs] = useState(true);
+  /** Width ÷ height of the video as displayed (portrait clips are < 1). */
+  const [aspect, setAspect] = useState(16 / 9);
   const stopAt = useRef<number | null>(null);
   const duration = video?.meta.durationSec ?? review.video?.durationSec ?? null;
   const breakdown = useMemo(() => computeBreakdown(review.markers, review.skips), [review.markers, review.skips]);
@@ -439,12 +447,16 @@ function ActiveReview(p: ActiveProps) {
       <div className="review-main">
         {video ? (
           <div className="card player-card">
-            <div className="video-frame">
+            <div className="video-frame" style={{ "--ar": aspect } as CSSProperties} data-orientation={aspect < 1 ? "portrait" : "landscape"}>
               <video
                 ref={videoRef}
                 src={video.url}
                 preload="metadata"
                 playsInline
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  if (v.videoWidth > 0 && v.videoHeight > 0) setAspect(v.videoWidth / v.videoHeight);
+                }}
                 onPlay={() => setPlaying(true)}
                 onPause={() => {
                   setPlaying(false);
@@ -571,6 +583,10 @@ function ActiveReview(p: ActiveProps) {
       </div>
 
       <aside className="review-side">
+        <ScrambleCard scramble={review.scramble} onSave={(s) => patch((r) => {
+          const { scramble: _old, ...rest } = r;
+          return s ? { ...rest, scramble: s } : rest;
+        })} />
         <div className="card">
           <div className="card-head">
             <h2>Phase boundaries</h2>
@@ -851,6 +867,10 @@ function BreakdownCard({ review, breakdown: b }: { review: SolveReview; breakdow
           <tr>
             <th scope="row">OLL case</th>
             <td>{labelText(review.oll, "OLL")}</td>
+          </tr>
+          <tr>
+            <th scope="row">Scramble</th>
+            <td>{review.scramble ? <span className="mono breakdown-scramble">{review.scramble}</span> : <span className="muted">— not entered</span>}</td>
           </tr>
         </tbody>
       </table>

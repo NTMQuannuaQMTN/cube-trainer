@@ -5,6 +5,7 @@ import { join } from "node:path";
 const ARTIFACTS = join(process.cwd(), "tests/e2e/.artifacts");
 const VIDEO = join(ARTIFACTS, "synthetic-solve.webm");
 const RENAMED = join(ARTIFACTS, "renamed-copy.webm");
+const PORTRAIT = join(ARTIFACTS, "portrait-solve.webm");
 const SHOTS = process.env.SCREENSHOT_DIR ?? join(ARTIFACTS, "screenshots");
 mkdirSync(SHOTS, { recursive: true });
 
@@ -68,7 +69,8 @@ test.describe("desktop journey", () => {
     // 1. Open a local video.
     await page.getByTestId("new-video-input").setInputFiles(VIDEO);
     await expect(page.getByTestId("review-video")).toBeVisible();
-    await expect(page.getByTestId("current-time")).toContainText("/ 0:08.");
+    // The synthetic clip is recorded for 9 s; the encoded length varies slightly by machine.
+    await expect(page.getByTestId("current-time")).toContainText(/\/ 0:(08|09)\./);
 
     // Playback controls: play, speed, pause.
     await page.getByRole("button", { name: "Play video" }).click();
@@ -90,13 +92,13 @@ test.describe("desktop journey", () => {
     // Invalid ordering is rejected.
     await page.getByRole("button", { name: "Edit time for Cross complete" }).click();
     await page.getByLabel("Time for Cross complete").fill("0:00.20");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "must come after Solve start" })).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
     // Timestamps past the end of the video are rejected.
     await page.getByRole("button", { name: "Edit time for Solve complete" }).click();
     await page.getByLabel("Time for Solve complete").fill("9.5");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "past the end of the video" })).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
     // Remove and re-enter a marker by typing.
@@ -104,7 +106,7 @@ test.describe("desktop journey", () => {
     await expect(page.locator('[data-boundary="pair1"]')).toContainText("Not marked");
     await page.getByRole("button", { name: "Edit time for F2L pair 1 complete" }).click();
     await page.getByLabel("Time for F2L pair 1 complete").fill("2.2");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.locator('[data-boundary="pair1"]')).toContainText("0:02.20");
 
     // 3. Breakdown: measured where marked, unknown where not.
@@ -301,6 +303,66 @@ test.describe("desktop journey", () => {
     await page.getByLabel("PLL case").selectOption("skip");
     await expect(page.locator('[data-boundary="end"]')).toContainText("Same as OLL complete (PLL skipped)");
     await expect(row(page, "Total solve")).toContainText("3.60 s");
+    net.assertLocalOnly();
+  });
+
+  test("typed scramble and an uncropped portrait video", async ({ page }) => {
+    const net = watchNetwork(page);
+    await page.goto("/");
+    await page.getByTestId("new-video-input").setInputFiles(PORTRAIT);
+    const video = page.getByTestId("review-video");
+    await expect(video).toBeVisible();
+    const frame = page.locator(".video-frame");
+    await expect(frame).toHaveAttribute("data-orientation", "portrait");
+    // The whole clip shows: the frame has the clip's 9:16 shape, fits the window, and the video fills it exactly.
+    // Both boxes measured in the same frame (the view fades in, so positions can move between calls).
+    const [box, vbox] = await page.evaluate(() =>
+      [".video-frame", "video"].map((sel) => {
+        const r = document.querySelector(sel)!.getBoundingClientRect();
+        return { width: r.width, height: r.height };
+      }),
+    );
+    const viewport = page.viewportSize()!;
+    expect(box!.height / box!.width).toBeCloseTo(640 / 360, 1);
+    expect(box!.height).toBeLessThanOrEqual(viewport.height * 0.72 + 1);
+    expect(vbox!.width).toBeCloseTo(box!.width, 0);
+    expect(vbox!.height).toBeCloseTo(box!.height, 0);
+    expect(await page.evaluate(() => { const v = document.querySelector("video")!; return [v.videoWidth, v.videoHeight]; })).toEqual([360, 640]);
+
+    // Scramble: bad input is explained, good input is cleaned up and drawn.
+    const input = page.getByTestId("scramble-input");
+    await input.fill("R u F");
+    await page.getByTestId("scramble-save").click();
+    await expect(page.getByRole("alert").filter({ hasText: /"u" isn't a face turn/ })).toBeVisible();
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await input.fill("D2 F2 U’ B2 R2 U F2 D' L2 U2   R' B' D' F' L' U F2 R' B U'");
+    await input.press("Enter");
+    const scramble = "D2 F2 U' B2 R2 U F2 D' L2 U2 R' B' D' F' L' U F2 R' B U'";
+    await expect(page.getByTestId("scramble-text")).toHaveText(scramble);
+    const card = page.getByTestId("scramble-card");
+    await expect(card).toContainText("20 moves");
+    const netSvg = page.getByTestId("scramble-net");
+    await expect(netSvg.locator("rect")).toHaveCount(54);
+    await expect(netSvg.locator('rect[data-face="U"]').nth(4)).toHaveAttribute("data-color", "white");
+    await expect(netSvg.locator('rect[data-face="F"]').nth(4)).toHaveAttribute("data-color", "green");
+    await expect(row(page, "Scramble")).toContainText(scramble);
+    await seekTo(page, 1.5); // past the first frames, so the whole clip (red bars at its top and bottom edges) shows
+    await shot(page, "27-review-portrait-scramble");
+
+    // Saved with the review, shown in the list, and editable after a reload.
+    await page.reload();
+    await expect(page.getByTestId("scramble-text")).toHaveText(scramble);
+    await page.getByText(/All reviews/).click();
+    await expect(page.locator(".row-scramble")).toHaveText(scramble);
+    await page.getByTestId("scramble-edit").click();
+    await input.fill("R U R' U'");
+    await page.getByTestId("scramble-save").click();
+    await expect(page.getByTestId("scramble-text")).toHaveText("R U R' U'");
+    await expect(card).toContainText(/shorter than an official scramble/);
+    await card.getByRole("button", { name: "Remove" }).click();
+    await expect(input).toHaveValue("");
+    await expect(row(page, "Scramble")).toContainText("not entered");
+    await shot(page, "28-review-scramble-entry");
     net.assertLocalOnly();
   });
 

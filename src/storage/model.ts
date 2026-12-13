@@ -14,6 +14,8 @@ export interface SolveReview {
   oll: CaseLabel;
   /** Manually identified PLL case of the solve (case ids look like "PLL-Jb"). */
   pll: CaseLabel;
+  /** Scramble typed in by the user, in normal form ("R U2 F'"). Absent = not entered. */
+  scramble?: string;
   /** Set when the user confirms the breakdown and labels. */
   confirmedAt: number | null;
   /** True only for records created by "Try demo data". */
