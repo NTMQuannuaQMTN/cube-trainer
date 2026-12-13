@@ -56,10 +56,20 @@ const SMOOTH_S = 0.12;
 const MERGE_GAP_S = 1.2;
 const MIN_SOLVE_S = 1;
 const MIN_PAUSE_S = 0.08;
+/** Light smoothing for lulls, so one quiet frame isn't a lull. */
+const LULL_SMOOTH_S = 0.1;
+/** Motion "around" a moment: the upper quartile over this window (the pause itself doesn't pull it down). */
+const LULL_WINDOW_S = 1.5;
+/** A lull is motion below this fraction of the motion around it… */
+const LULL_RATIO = 0.7;
+/** …and counts as a full-depth pause when it falls this far (fraction) below it. */
+const LULL_FULL_DEPTH = 0.6;
 /** Score lost per unit of distance (fraction of the solve) from the expected point. */
 const DISTANCE_COST = 2.5;
 /** Score lost for leaving a required boundary without a suggestion. */
 const MISSING_REQUIRED_COST = 0.6;
+/** No step is shorter than this, so pauses this close to the solve's start or end aren't step ends. */
+const MIN_STEP_S = 0.6;
 const OPTIONAL: ReadonlySet<BoundaryId> = new Set(["pair1", "pair2", "pair3"]);
 
 function percentile(sorted: number[], p: number): number {
@@ -118,26 +128,38 @@ export function analyseMotion(raw: readonly MotionSample[], targets: readonly Bo
   if (!best) return none("No long stretch of movement was found. Is the whole solve in the clip?", profile, threshold);
   const solve = { start: round(best.a), end: round(best.b) };
 
-  // Dips inside the solve: below halfway between "still" and the solve's typical motion.
-  // Found in the unsmoothed samples (same order and times as the profile), since
-  // smoothing would average a quick pause away.
+  // Pauses inside the solve, found two ways:
+  //  - a stop: motion falls below halfway between "still" and the solve's typical
+  //    motion (unsmoothed samples, since smoothing would average a quick stop away);
+  //  - a lull: motion falls well below the motion around it. Real hands rarely stop
+  //    between steps; they slow down for a moment while the cube is regripped or
+  //    turned to look at the next step, so this is what most real step ends look like.
   const inside = samples.slice(best.i0, best.i1 + 1);
   const typical = percentile(inside.map((s) => s.e).sort((a, b) => a - b), 0.5);
   const dipLevel = still + 0.5 * (typical - still);
+  const light = smooth(inside, LULL_SMOOTH_S);
+  const around = localLevel(inside, LULL_WINDOW_S);
+  /** How far sample k of the solve is into a pause, 0 (not paused) to 1. */
+  const depthAt = (k: number) => {
+    const stop = (dipLevel - inside[k]!.e) / Math.max(1e-6, dipLevel - still);
+    const lull = (1 - light[k]!.e / Math.max(1e-6, around[k]!)) / LULL_FULL_DEPTH;
+    return Math.max(stop > 0 ? Math.min(1, stop) : 0, light[k]!.e < LULL_RATIO * around[k]! ? Math.min(1, lull) : 0);
+  };
   const pauses: Pause[] = [];
-  for (let i = best.i0 + 1; i < best.i1; i++) {
-    if (samples[i]!.e >= dipLevel) continue;
-    let j = i;
-    let min = samples[i]!.e;
-    while (j + 1 < best.i1 && samples[j + 1]!.e < dipLevel) min = Math.min(min, samples[++j]!.e);
-    const start = samples[i]!.t;
-    const end = samples[j]!.t;
-    if (end - start + stepAt(profile, i) >= MIN_PAUSE_S) {
-      const depth = Math.min(1, Math.max(0, (dipLevel - min) / Math.max(1e-6, dipLevel - still)));
-      const length = Math.min(1, (end - start + stepAt(profile, i)) / 0.35);
+  const last = inside.length - 1;
+  for (let k = 1; k < last; k++) {
+    let depth = depthAt(k);
+    if (depth <= 0) continue;
+    let j = k;
+    while (j + 1 < last && depthAt(j + 1) > 0) depth = Math.max(depth, depthAt(++j));
+    const start = inside[k]!.t;
+    const end = inside[j]!.t;
+    const span = end - start + stepAt(inside, k);
+    if (span >= MIN_PAUSE_S) {
+      const length = Math.min(1, span / 0.35);
       pauses.push({ start: round(start), end: round(end), strength: round(0.6 * depth + 0.4 * length, 3) });
     }
-    i = j;
+    k = j;
   }
 
   const suggestions: Markers = {};
@@ -163,6 +185,8 @@ export function assignPauses(boundaries: readonly BoundaryId[], pauses: readonly
   const m = pauses.length;
   const span = Math.max(1e-6, solve.end - solve.start);
   const score = (bi: number, pj: number) => {
+    const t = pauses[pj]!.start;
+    if (t - solve.start < MIN_STEP_S || solve.end - t < MIN_STEP_S) return -Infinity;
     const frac = (pauses[pj]!.start - solve.start) / span;
     return pauses[pj]!.strength - DISTANCE_COST * Math.abs(frac - (EXPECTED_FRACTION[boundaries[bi]!] ?? frac));
   };
@@ -221,6 +245,20 @@ export function fillFromSuggestions(
     }
   }
   return { markers: next, filled, conflicts };
+}
+
+/** Upper quartile of e over a centred time window, per sample. */
+function localLevel(samples: readonly MotionSample[], windowS: number): number[] {
+  const out: number[] = [];
+  let lo = 0;
+  let hi = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const t = samples[i]!.t;
+    while (hi < samples.length && samples[hi]!.t <= t + windowS / 2) hi++;
+    while (samples[lo]!.t < t - windowS / 2) lo++;
+    out.push(percentile(samples.slice(lo, hi).map((s) => s.e).sort((a, b) => a - b), 0.75));
+  }
+  return out;
 }
 
 function stepAt(p: readonly MotionSample[], i: number): number {

@@ -15,6 +15,8 @@ interface Plan {
   /** [from, to] seconds where turning stops briefly. */
   pauses: [number, number][];
   inspection?: [number, number];
+  /** Motion level in pauses; by default the hands stop. Real hands often only slow down. */
+  pauseLevel?: [number, number];
   fps?: number;
   seed?: number;
 }
@@ -29,7 +31,8 @@ function trace(p: Plan): MotionSample[] {
     let e = 0.4 + r() * 0.3; // camera noise
     if (p.inspection && t >= p.inspection[0] && t < p.inspection[1]) e = 1.5 + r() * 1.2;
     if (t >= p.start && t < p.end) e = 6 + r() * 5;
-    for (const [a, b] of p.pauses) if (t >= a && t < b) e = 0.9 + r() * 0.6;
+    const [lo, spread] = p.pauseLevel ?? [0.9, 0.6];
+    for (const [a, b] of p.pauses) if (t >= a && t < b) e = lo + r() * spread;
     out.push({ t, e });
   }
   return out;
@@ -87,6 +90,23 @@ describe("analyseMotion", () => {
     expect(analyseMotion([{ t: 0, e: 1 }]).problem).toMatch(/too short/);
     // Only a brief twitch: no long stretch of movement.
     expect(analyseMotion(trace({ length: 4, start: 2, end: 2.7, pauses: [] })).problem).toMatch(/No long stretch/);
+  });
+
+  it("finds steps where the hands only slow down instead of stopping", () => {
+    // Busy at 6–11, the hands slowing to about half that between steps: far above
+    // the stillness before the solve, as in real footage.
+    for (let seed = 1; seed <= 10; seed++) {
+      const a = analyseMotion(trace({ ...TYPICAL, seed, pauseLevel: [4.7, 0.5] }));
+      expect(Math.abs(a.suggestions.cross! - 3.3), `seed ${seed}`).toBeLessThan(0.15);
+      expect(Math.abs(a.suggestions.f2l! - 8.4), `seed ${seed}`).toBeLessThan(0.15);
+      expect(Math.abs(a.suggestions.oll! - 10.0), `seed ${seed}`).toBeLessThan(0.15);
+    }
+  });
+
+  it("doesn't use a pause right at the end of the solve as a step end", () => {
+    const a = analyseMotion(trace({ ...TYPICAL, pauses: [[3.3, 3.65], [8.4, 8.8], [11.6, 11.8]] }));
+    expect(a.pauses.some((p) => p.start > 11.5)).toBe(true);
+    expect(a.suggestions.oll).toBeUndefined();
   });
 
   it("works at low sample rates (fallback scanning)", () => {
