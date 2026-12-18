@@ -528,3 +528,69 @@ select, input[type="text"], .marker-edit input {
 .suggest-label { font-size: 0.93rem; }
 .suggest-time { display: flex; align-items: center; gap: 0.5rem; }
 .marker-row.is-suggested .marker-value .mono { color: var(--warning); }
+
+/* Solve at a glance (review): phase bar, comparison, slowest-phase advice.
+   Phase colours are categorical slots validated on the dark surface
+   (dataviz palette, dark steps): blue, orange, aqua, yellow. */
+.review-breakdown { display: flex; flex-direction: column; gap: 1.25rem; }
+.solve-summary {
+  --phase-cross: #338ced; --phase-f2l: #e76624; --phase-oll: #00a888; --phase-pll: #d28e05;
+  --phase-hatch: repeating-linear-gradient(45deg, var(--surface-3) 0 5px, var(--surface-2) 5px 10px);
+}
+.solve-summary .card-head { align-items: baseline; }
+.summary-total-value { font-size: 1.35rem; font-weight: 750; }
+.summary-empty { margin: 0.5rem 0 1rem; }
+.phase-figure { margin: 0.25rem 0 1rem; }
+.phase-flags { position: relative; height: 1.2rem; margin: 0 2.4rem; }
+.phase-flag { position: absolute; transform: translateX(-50%); font-size: 0.75rem; font-weight: 700; color: var(--text); white-space: nowrap; }
+.phase-bar { display: flex; gap: 2px; height: 28px; }
+.phase-scale { flex: 1; display: flex; gap: 2px; min-width: 0; }
+.phase-block {
+  position: relative; display: flex; align-items: center; min-width: 2px; border-radius: 4px;
+  color: #fff; font-size: 0.78rem; font-weight: 700; cursor: default;
+}
+.phase-block-label { padding-left: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.phase-cross { background: var(--phase-cross); }
+.phase-f2l { background: var(--phase-f2l); }
+.phase-oll { background: var(--phase-oll); }
+.phase-pll { background: var(--phase-pll); }
+.phase-merged, .phase-stub { background: var(--phase-hatch); color: var(--text); }
+.phase-stub { flex: 0 0 2.25rem; justify-content: center; opacity: 0.8; }
+.phase-stub .phase-block-label { padding: 0; }
+/* Pair boundaries inside F2L: a surface-coloured cut, like the gap between blocks. */
+.pair-tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--surface); }
+.phase-tip {
+  display: none; position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 3; min-width: 10rem;
+  flex-direction: column; gap: 0.1rem; padding: 0.5rem 0.65rem; border-radius: 8px; background: #0d0e10; border: 1px solid var(--border);
+  color: var(--text); font-size: 0.8rem; font-weight: 500; box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.9); pointer-events: none; white-space: nowrap;
+}
+.phase-block:hover .phase-tip, .phase-block:focus-visible .phase-tip { display: flex; }
+.phase-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin-top: 0.6rem; color: var(--muted); }
+.legend-item { display: inline-flex; align-items: center; gap: 0.35rem; }
+.legend-swatch { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 3px; flex-shrink: 0; }
+.summary-table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
+.summary-table th, .summary-table td { text-align: left; padding: 0.45rem 0.3rem; border-top: 1px solid var(--border); font-weight: 500; vertical-align: middle; }
+.summary-table thead th { border-top: 0; color: var(--muted); font-size: 0.8rem; font-weight: 600; }
+.summary-table tbody th { font-weight: 650; white-space: nowrap; }
+.summary-table tbody th .legend-swatch { margin-right: 0.45rem; vertical-align: -1px; }
+.summary-table tbody th .badge { margin-left: 0.4rem; }
+.summary-table tr.is-slowest th, .summary-table tr.is-slowest td { background: var(--surface-2); }
+.summary-notes { margin: 0.6rem 0 1rem; padding-left: 1.1rem; }
+.summary-notes li + li { margin-top: 0.2rem; }
+.split { display: inline-flex; flex-direction: column; gap: 0.2rem; }
+.split-bar { display: flex; gap: 2px; width: 8rem; height: 8px; }
+.split-rec { background: var(--phase-cross); border-radius: 4px; }
+.split-exec { background: var(--phase-f2l); border-radius: 4px; }
+.slowest-panel { padding: 0.85rem 1rem; border-radius: var(--radius-sm); background: var(--surface-2); }
+.slowest-panel h3 { display: flex; align-items: center; gap: 0.4rem; font-size: 1rem; margin-bottom: 0.4rem; }
+.slowest-panel.is-pending p { margin: 0; }
+.slowest-facts { margin: 0 0 0.6rem; padding-left: 1.1rem; font-size: 0.93rem; }
+.slowest-facts li + li { margin-top: 0.15rem; }
+.slowest-tip { margin-bottom: 0.6rem; }
+.slowest-caveat { margin: 0.6rem 0 0; }
+.slowest-block + .slowest-block { margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--border); }
+.slowest-block h4 { margin: 0 0 0.35rem; font-size: 0.95rem; }
+@media (max-width: 700px) {
+  .summary-table thead th:nth-child(n + 4), .summary-table td:nth-child(n + 4) { font-size: 0.82rem; }
+  .phase-tip { white-space: normal; }
+}

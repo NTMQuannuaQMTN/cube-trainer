@@ -28,6 +28,8 @@ import { Badge, fmtDate, Icon, Notice } from "../ui/common";
 import { isInteractiveTarget } from "../timer/timerMachine";
 import { ScrambleCard } from "./review/ScrambleCard";
 import { SuggestCard } from "./review/SuggestCard";
+import { SolveSummaryCard } from "./review/SolveSummaryCard";
+import { buildSolveSummary } from "../review/solveSummary";
 import { fillFromSuggestions } from "../review/motion";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2];
@@ -298,6 +300,7 @@ interface ActiveProps {
 
 function ActiveReview(p: ActiveProps) {
   const { review, video, patch } = p;
+  const { data } = useStore();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -312,6 +315,7 @@ function ActiveReview(p: ActiveProps) {
   const times = effectiveTimes(review.markers, review.skips);
   const derived = derivedBoundaries(review.skips);
   const integrity = useMemo(() => validateAll(review.markers, review.skips, duration), [review.markers, review.skips, duration]);
+  const summary = useMemo(() => buildSolveSummary(review, data.reviews), [review, data.reviews]);
 
   // Smooth current-time display while playing; also stops interval playback.
   useEffect(() => {
@@ -599,6 +603,26 @@ function ActiveReview(p: ActiveProps) {
       </div>
 
       <div className="review-breakdown">
+        <SolveSummaryCard
+          summary={summary}
+          review={review}
+          drills={{ attempts: data.attempts, recognition: data.recognition }}
+          onPlaySection={
+            video
+              ? (from, to) => {
+                  const a = times[from];
+                  const b = times[to];
+                  if (a === undefined || b === undefined) return;
+                  seek(a);
+                  stopAt.current = b;
+                  void videoRef.current?.play();
+                  videoRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                }
+              : undefined
+          }
+          onDrill={(caseId) => navigate("train", { set: caseId.startsWith("OLL-") ? "OLL" : "PLL", cases: caseId, go: "1" })}
+          onIdentifyCase={(phase) => document.getElementById(`${phase}-select`)?.focus()}
+        />
         <BreakdownCard review={review} breakdown={breakdown} />
       </div>
 

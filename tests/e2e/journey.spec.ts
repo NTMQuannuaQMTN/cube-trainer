@@ -121,6 +121,22 @@ test.describe("desktop journey", () => {
     await expect(row(page, "Total solve")).toContainText("7.10 s");
     await expect(page.getByText("Estimates from your marks")).toBeVisible();
 
+    // Solve at a glance: phase bar, slowest phase with advice, honest notes.
+    const glance = page.getByTestId("solve-summary");
+    await expect(glance.getByTestId("summary-total")).toContainText("7.10 s");
+    await expect(glance.locator(".phase-block[data-phases]")).toHaveCount(4);
+    await expect(glance.locator(".pair-tick")).toHaveCount(1);
+    const advice = page.getByTestId("slowest-advice");
+    await expect(advice).toHaveAttribute("data-phase", "f2l");
+    await expect(advice).toContainText("F2L took 2.80 s, 39% of the 7.10 s solve, the longest phase.");
+    await expect(advice).toContainText("Only pair 1 has both its marks (0.60 s); 3 pair times unknown, so the slowest pair can't be named.");
+    await expect(page.getByTestId("summary-no-history")).toBeVisible();
+    await expect(page.getByTestId("summary-no-split")).toContainText("Recognition vs execution: not measured");
+    // The advice plays the F2L section (cross 1.6 → F2L 4.4) and stops at its end.
+    await advice.getByRole("button", { name: "Rewatch F2L" }).click();
+    await expect.poll(() => page.evaluate(() => { const v = document.querySelector("video")!; return v.paused && Math.abs(v.currentTime - 4.4) < 0.1; }), { timeout: 15_000 }).toBe(true);
+    await glance.screenshot({ path: join(SHOTS, "desktop-15-solve-summary-full.png") });
+
     // OLL and PLL cases chosen manually (grouped selectors).
     await page.getByLabel("PLL case").selectOption("PLL-Jb");
     await page.getByLabel("OLL case").selectOption("OLL-27");
@@ -291,6 +307,9 @@ test.describe("desktop journey", () => {
     await expect(row(page, "OLL")).toContainText("skipped");
     await expect(row(page, "PLL")).toContainText("2.00 s");
     await expect(row(page, "Total solve")).toContainText("5.60 s");
+    await expect(page.getByTestId("summary-table").locator('tr[data-phase="oll"]')).toContainText("0.00 s skip");
+    await expect(page.getByTestId("solve-summary").locator('.phase-block[data-phases="oll"]')).toHaveCount(0); // a skip draws nothing
+    await expect(page.getByTestId("slowest-advice")).toHaveAttribute("data-phase", "f2l");
     await shot(page, "10-review-oll-skip");
     // Unknown PLL → the suggestion is to rewatch the PLL stage, linked to the video interval.
     await page.getByTestId("confirm-review").click();
@@ -431,6 +450,13 @@ test.describe("desktop journey", () => {
     await shot(page, "13-demo-next-step");
     await page.getByRole("link", { name: /Review a solve/ }).click();
     await expect(page.getByText("No video footage attached")).toBeVisible();
+    // The demo's latest solve is compared with the two earlier sample solves.
+    const demoSummary = page.getByTestId("solve-summary");
+    await expect(demoSummary).toContainText("vs your average");
+    await expect(page.getByTestId("summary-table").locator('tr[data-phase="f2l"]')).toContainText("−1.95 s vs 12.55 s");
+    await expect(page.getByTestId("slowest-advice")).toContainText("Your earlier F2L average is 12.55 s over 2 reviewed solves");
+    await expect(page.getByTestId("slowest-advice")).toContainText("Attach the video to play this section.");
+    await demoSummary.screenshot({ path: join(SHOTS, "desktop-16-solve-summary-demo.png") });
     await shot(page, "14-demo-review");
     // Practising in demo mode writes to the demo store only.
     await page.getByRole("link", { name: /Next step/ }).click();
@@ -698,6 +724,12 @@ test.describe("mobile", () => {
     await markNextAt(page, 0.5, "Solve start");
     await markNextAt(page, 1.5, "Cross complete");
     expect(await noOverflow()).toBe(true);
+    // Partial marks: only the cross is known; the rest is unknown, and no slowest phase is claimed.
+    await expect(page.getByTestId("phase-stub-end")).toBeVisible();
+    await expect(page.getByTestId("slowest-pending")).toContainText("Can't be named from these marks yet");
+    await expect(page.getByTestId("summary-table").locator('tr[data-phase="pll"]')).toContainText("Not available: needs");
+    await page.getByTestId("solve-summary").scrollIntoViewIfNeeded();
+    await page.getByTestId("solve-summary").screenshot({ path: join(SHOTS, "mobile-11-solve-summary-partial.png") });
     await shot(page, "03-review");
     // Motion suggestions fit the phone screen too (this clip isn't solve-like, so either result is fine).
     await page.getByTestId("suggest-scan").tap();
