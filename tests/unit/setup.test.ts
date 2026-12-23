@@ -75,7 +75,7 @@ describe("setup generator (min2phase solver, verified by both engines)", () => {
         expect(ok, `${c.name}: ${g.moves}`).toBe(true);
       }
     }
-  });
+  }, 30_000); // 78 cases × 3 solver runs: about 5 s on a laptop, so the default 5 s limit was flaky
 
   /** A solver whose first n answers are treated as "algorithms the user is learning", so their reverse must not be shown. */
   const learningSolver = (n: number) => {
