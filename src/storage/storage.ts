@@ -1,5 +1,6 @@
 import { isStickerColor, isValidOrientation, type StickerColor } from "../cube/colors";
 import { isStoredScramble } from "../review/scramble";
+import { isStoredSolution } from "../review/solveState";
 import { BOUNDARY_ORDER, type BoundaryId, type Markers } from "../review/markers";
 import { algorithmKey, moveCount } from "../training/algorithms";
 import { getCase, type CaseLabel, type CaseSet } from "../training/cases";
@@ -108,6 +109,8 @@ function parseReview(v: unknown): SolveReview | null {
     sample: v.sample === true,
     // An unreadable scramble is dropped on its own; the review's marks are kept.
     ...(isStoredScramble(v.scramble) ? { scramble: v.scramble } : {}),
+    // The typed solution is kept as text even if it doesn't parse yet (it may be a draft).
+    ...(isStoredSolution(v.solution) ? { solution: v.solution } : {}),
     // Suggested-mark flags only make sense for marks that exist; anything else is ignored.
     ...autoMarksOf(v.autoMarks, markers),
   };

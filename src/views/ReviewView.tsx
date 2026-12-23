@@ -31,6 +31,9 @@ import { SuggestCard } from "./review/SuggestCard";
 import { SolveSummaryCard } from "./review/SolveSummaryCard";
 import { buildSolveSummary } from "../review/solveSummary";
 import { fillFromSuggestions } from "../review/motion";
+import { checkScramble } from "../review/scramble";
+import { mergeMoveMarks, moveFractions, readSolution } from "../review/solveState";
+import { SolutionCard } from "./review/SolutionCard";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 
@@ -316,6 +319,17 @@ function ActiveReview(p: ActiveProps) {
   const derived = derivedBoundaries(review.skips);
   const integrity = useMemo(() => validateAll(review.markers, review.skips, duration), [review.markers, review.skips, duration]);
   const summary = useMemo(() => buildSolveSummary(review, data.reviews), [review, data.reviews]);
+  const scrambleState = useMemo(() => {
+    const c = review.scramble ? checkScramble(review.scramble) : null;
+    return c?.ok ? c.state : null;
+  }, [review.scramble]);
+  const reading = useMemo(() => readSolution(scrambleState, review.solution), [scrambleState, review.solution]);
+  /** Untimed but complete moves still say how the solve divides up: steer motion suggestions with them. */
+  const expected = useMemo(() => {
+    if (reading.kind !== "traced" || reading.timed > 0 || !reading.trace.solvedAtEnd) return undefined;
+    const f = moveFractions(reading.trace);
+    return Object.keys(f).length ? f : undefined;
+  }, [reading]);
 
   // Smooth current-time display while playing; also stops interval playback.
   useEffect(() => {
@@ -461,6 +475,37 @@ function ActiveReview(p: ActiveProps) {
     });
   };
 
+  /** Put what the moves show into the review: marks (when timed), skips and the OLL/PLL cases. */
+  const applyFromMoves = ({ marks: withMarks, cases }: { marks: boolean; cases: boolean }): string | null => {
+    if (reading.kind !== "traced") return "These moves can't be followed.";
+    const m = reading.marks;
+    const pick = (detected: CaseLabel, current: CaseLabel): CaseLabel =>
+      !cases || detected.kind === "unknown" ? current : detected;
+    const skips: Skips = withMarks
+      ? m.skips
+      : {
+          oll: m.oll.kind === "unknown" ? review.skips.oll : m.oll.kind === "skip",
+          pll: m.pll.kind === "unknown" ? review.skips.pll : m.pll.kind === "skip",
+        };
+    const markers = withMarks ? mergeMoveMarks(review.markers, m) : applySkipChange(review.markers, skips);
+    const errors = validateAll(markers, skips, duration);
+    if (errors.length) return `Not applied: ${errors[0]}`;
+    const label = (set: "oll" | "pll", detected: CaseLabel): CaseLabel => {
+      if (skips[set]) return { kind: "skip" };
+      const l = pick(detected, review[set]);
+      return l.kind === "skip" ? { kind: "unknown" } : l;
+    };
+    patch((r) => unflag({
+      ...r,
+      markers,
+      skips,
+      oll: label("oll", m.oll),
+      pll: label("pll", m.pll),
+      confirmedAt: null,
+    }, withMarks ? (Object.keys(m.markers) as BoundaryId[]) : []));
+    return null;
+  };
+
   const next = nextBoundaryToMark(review.markers, review.skips, includePairs);
 
   return (
@@ -549,7 +594,7 @@ function ActiveReview(p: ActiveProps) {
           </div>
         ) : null}
         {video ? (
-          <SuggestCard videoUrl={video.url} markers={review.markers} skips={review.skips} time={time} duration={duration} onSeek={seek} onFill={fillSuggestions} />
+          <SuggestCard videoUrl={video.url} markers={review.markers} skips={review.skips} time={time} duration={duration} onSeek={seek} onFill={fillSuggestions} expected={expected} />
         ) : review.sample ? (
           <div className="card no-video">
             <Badge tone="info">Sample review</Badge>
@@ -631,6 +676,20 @@ function ActiveReview(p: ActiveProps) {
           const { scramble: _old, ...rest } = r;
           return s ? { ...rest, scramble: s } : rest;
         })} />
+        <SolutionCard
+          solution={review.solution}
+          reading={reading}
+          hasScramble={scrambleState !== null}
+          markers={review.markers}
+          oll={review.oll}
+          pll={review.pll}
+          onSave={(text) => patch((r) => {
+            const { solution: _old, ...rest } = r;
+            return text ? { ...rest, solution: text } : rest;
+          })}
+          onApply={applyFromMoves}
+          onSeek={video ? seek : undefined}
+        />
         <div className="card">
           <div className="card-head">
             <h2>Phase boundaries</h2>
@@ -882,7 +941,7 @@ function BreakdownCard({ review, breakdown: b }: { review: SolveReview; breakdow
         <Badge tone="warning">Estimates from your marks</Badge>
       </div>
       <p className="muted small">
-        Calculated only from your marks. Accuracy depends on where you clicked and the video's frame rate. Suggested marks come from movement alone (the cube itself isn't recognised), and recognition time is not separated from turning.
+        Calculated only from your marks. Accuracy depends on where you clicked and the video's frame rate. Suggested marks come from movement alone (the cube itself isn't recognised); marks from timed moves in the Solution card come from the cube's state. Recognition time is not separated from turning.
       </p>
       <table className="breakdown" data-testid="breakdown">
         <tbody>

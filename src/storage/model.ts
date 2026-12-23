@@ -18,6 +18,12 @@ export interface SolveReview {
   pll: CaseLabel;
   /** Scramble typed in by the user, in normal form ("R U2 F'"). Absent = not entered. */
   scramble?: string;
+  /**
+   * The solve's moves as the user typed or pasted them (notation, optional
+   * @times, // comments), kept verbatim so an unfinished entry isn't lost.
+   * Absent = not entered.
+   */
+  solution?: string;
   /** Set when the user confirms the breakdown and labels. */
   confirmedAt: number | null;
   /** True only for records created by "Try demo data". */

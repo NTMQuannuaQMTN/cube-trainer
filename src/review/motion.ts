@@ -99,7 +99,15 @@ export function markableBoundaries(skips: Skips): BoundaryId[] {
   return BOUNDARY_ORDER.filter((b) => !derived.has(b));
 }
 
-export function analyseMotion(raw: readonly MotionSample[], targets: readonly BoundaryId[] = BOUNDARY_ORDER): MotionAnalysis {
+/**
+ * `expected` replaces the typical split fractions, e.g. with this solve's own
+ * turn counts per step when its moves are known (see solveState.moveFractions).
+ */
+export function analyseMotion(
+  raw: readonly MotionSample[],
+  targets: readonly BoundaryId[] = BOUNDARY_ORDER,
+  expected: Partial<Record<BoundaryId, number>> = EXPECTED_FRACTION,
+): MotionAnalysis {
   const samples = [...raw].filter((s) => Number.isFinite(s.t) && Number.isFinite(s.e)).sort((a, b) => a.t - b.t);
   const none = (problem: string, profile: MotionSample[] = [], threshold = 0): MotionAnalysis => ({ profile, threshold, solve: null, pauses: [], suggestions: {}, problem });
   if (samples.length < 10) return none("The video is too short to analyse.");
@@ -167,7 +175,7 @@ export function analyseMotion(raw: readonly MotionSample[], targets: readonly Bo
     suggestions[targets[0]!] = solve.start;
     suggestions[targets[targets.length - 1]!] = solve.end;
     const inner = targets.slice(1, -1);
-    const picked = assignPauses(inner, pauses, solve);
+    const picked = assignPauses(inner, pauses, solve, expected);
     inner.forEach((b, k) => {
       if (picked[k] !== null) suggestions[b] = pauses[picked[k]!]!.start;
     });
@@ -180,7 +188,12 @@ export function analyseMotion(raw: readonly MotionSample[], targets: readonly Bo
  * pause strength minus distance from where each step usually ends.
  * Returns, per boundary, the index of its pause or null.
  */
-export function assignPauses(boundaries: readonly BoundaryId[], pauses: readonly Pause[], solve: { start: number; end: number }): (number | null)[] {
+export function assignPauses(
+  boundaries: readonly BoundaryId[],
+  pauses: readonly Pause[],
+  solve: { start: number; end: number },
+  expected: Partial<Record<BoundaryId, number>> = EXPECTED_FRACTION,
+): (number | null)[] {
   const n = boundaries.length;
   const m = pauses.length;
   const span = Math.max(1e-6, solve.end - solve.start);
@@ -188,7 +201,7 @@ export function assignPauses(boundaries: readonly BoundaryId[], pauses: readonly
     const t = pauses[pj]!.start;
     if (t - solve.start < MIN_STEP_S || solve.end - t < MIN_STEP_S) return -Infinity;
     const frac = (pauses[pj]!.start - solve.start) / span;
-    return pauses[pj]!.strength - DISTANCE_COST * Math.abs(frac - (EXPECTED_FRACTION[boundaries[bi]!] ?? frac));
+    return pauses[pj]!.strength - DISTANCE_COST * Math.abs(frac - (expected[boundaries[bi]!] ?? EXPECTED_FRACTION[boundaries[bi]!] ?? frac));
   };
   const skipCost = (bi: number) => (OPTIONAL.has(boundaries[bi]!) ? 0 : -MISSING_REQUIRED_COST);
   // dp[i][j]: best total for the first i boundaries using the first j pauses.

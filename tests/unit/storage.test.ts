@@ -174,6 +174,26 @@ describe("versioned storage", () => {
     ]);
   });
 
+  it("keeps a typed solution as written, even an unfinished one, and keeps the review when it's unusable", () => {
+    const store = new MemoryStore();
+    const d = sample() as unknown as Record<string, Record<string, unknown>[]>;
+    const base = d.reviews![0]!;
+    d.reviews!.push({ ...base, id: "r2", solution: "x2 // inspection\nF R' D2 L D' // cross" });
+    d.reviews!.push({ ...base, id: "r3", solution: "R U R' Q" }); // a draft that doesn't parse yet
+    d.reviews!.push({ ...base, id: "r4", solution: "R ".repeat(4000) }); // too long
+    d.reviews!.push({ ...base, id: "r5", solution: 7 });
+    store.setItem(USER_KEY, JSON.stringify(d));
+    const res = loadData(store, "user");
+    expect(res.status.kind).toBe("ok");
+    expect(res.data.reviews.map((r) => [r.id, r.solution])).toEqual([
+      ["r1", undefined],
+      ["r2", "x2 // inspection\nF R' D2 L D' // cross"],
+      ["r3", "R U R' Q"],
+      ["r4", undefined],
+      ["r5", undefined],
+    ]);
+  });
+
   it("keeps suggested-mark flags only for marks that exist", () => {
     const store = new MemoryStore();
     const d = sample() as unknown as Record<string, Record<string, unknown>[]>;

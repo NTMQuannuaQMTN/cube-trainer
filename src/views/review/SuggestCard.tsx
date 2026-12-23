@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { boundaryLabel, formatTime, type Markers, type Skips } from "../../review/markers";
+import { boundaryLabel, formatTime, type BoundaryId, type Markers, type Skips } from "../../review/markers";
 import { analyseMotion, markableBoundaries, type MotionAnalysis, type MotionSample } from "../../review/motion";
 import { scanMotion } from "../../review/motionScan";
 import { Badge, Icon, Notice } from "../../ui/common";
@@ -16,6 +16,8 @@ interface Props {
   time: number;
   duration: number | null;
   onSeek: (t: number) => void;
+  /** Where each step ends as a fraction of the solve, from the solve's own turn counts (when its moves are known). */
+  expected?: Partial<Record<BoundaryId, number>>;
   /** Fill empty marks; returns what happened for the message. */
   onFill: (suggestions: Markers) => { filled: number; conflicts: number };
 }
@@ -29,7 +31,7 @@ export function SuggestCard(p: Props) {
   useEffect(() => () => abort.current?.abort(), []);
 
   const targets = useMemo(() => markableBoundaries(p.skips), [p.skips]);
-  const analysis = useMemo(() => (samples ? analyseMotion(samples, targets) : null), [samples, targets]);
+  const analysis = useMemo(() => (samples ? analyseMotion(samples, targets, p.expected) : null), [samples, targets, p.expected]);
 
   const start = async () => {
     setMessage(null);
@@ -101,7 +103,7 @@ export function SuggestCard(p: Props) {
           ) : (
             <>
               <p className="small">
-                Movement from <strong className="mono">{formatTime(analysis.solve!.start)}</strong> to <strong className="mono">{formatTime(analysis.solve!.end)}</strong>, with {analysis.pauses.length} short {analysis.pauses.length === 1 ? "pause" : "pauses"}. Each step is matched to a pause near where that step usually ends.
+                Movement from <strong className="mono">{formatTime(analysis.solve!.start)}</strong> to <strong className="mono">{formatTime(analysis.solve!.end)}</strong>, with {analysis.pauses.length} short {analysis.pauses.length === 1 ? "pause" : "pauses"}. Each step is matched to a pause near where {p.expected ? "your solution's turn counts put its end" : "that step usually ends"}.
               </p>
               <ol className="suggest-list" data-testid="suggest-list">
                 {targets.map((b) => {

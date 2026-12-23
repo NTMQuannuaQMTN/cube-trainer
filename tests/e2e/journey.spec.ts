@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { MOTION_PLAN } from "./make-fixture-video";
+import { LABELLED_SOLVES, readLabels } from "../unit/fixtures/labelled-solves";
 import { join } from "node:path";
 
 const ARTIFACTS = join(process.cwd(), "tests/e2e/.artifacts");
@@ -434,6 +435,74 @@ test.describe("desktop journey", () => {
     // Flags survive a reload.
     await page.reload();
     await expect(page.locator('.marker-row[data-suggested="true"]')).toHaveCount(5);
+    net.assertLocalOnly();
+  });
+
+  test("typed moves give step marks and cases from the cube's state", async ({ page }) => {
+    const net = watchNetwork(page);
+    await page.goto("/");
+    await page.getByTestId("new-video-input").setInputFiles(MOTION);
+    await expect(page.getByTestId("review-video")).toBeVisible();
+    const solve = LABELLED_SOLVES[0]!;
+    await page.getByTestId("scramble-input").fill(solve.scramble!);
+    await page.getByTestId("scramble-save").click();
+
+    const input = page.getByTestId("solution-input");
+    const card = page.getByTestId("solution-card");
+
+    // The labelled solve, every turn timed: 0.11 s a turn, a 0.4 s pause before each step.
+    let t = 1.6;
+    const times: number[] = [];
+    const typed = solve.text
+      .split("\n")
+      .map((line) => {
+        const [moves, label] = line.split("//");
+        t += 0.4;
+        return moves!.split(/\s+/).filter(Boolean).map((m) => {
+          t = Math.round((t + 0.11) * 100) / 100;
+          times.push(t);
+          return `${m}@${t.toFixed(2)}`;
+        }).join(" ") + ` // ${label}`;
+      })
+      .join("\n");
+    const { expected } = readLabels(solve.text, (l) => l.split(/\s+/).filter(Boolean).length);
+    await input.fill(typed);
+    await page.getByTestId("solution-save").click();
+    await expect(card).toContainText("Cross on white");
+    await expect(page.getByTestId("solution-cases")).toContainText("OLL 27");
+    await expect(page.getByTestId("solution-cases")).toContainText("T perm");
+    await expect(page.getByTestId("solution-steps").locator("tbody tr")).toHaveCount(7);
+
+    // Mark the start by hand; applying keeps it and fills every other boundary exactly.
+    await seekTo(page, 1.9);
+    await page.getByTestId("mark-next").click();
+    await page.getByTestId("solution-apply").click();
+    await expect(card.getByRole("status").filter({ hasText: "Marks, skips and cases set from the moves" })).toBeVisible();
+    for (const [id, count] of Object.entries(expected)) {
+      const time = times[count - 1]!;
+      const text = `0:${time.toFixed(2).padStart(5, "0")}`;
+      await expect(page.locator(`.marker-row[data-boundary="${id === "f2l" ? "f2l" : id}"]`), id).toContainText(text);
+    }
+    await expect(page.locator('.marker-row[data-suggested="true"]')).toHaveCount(0);
+    await expect(page.locator("#oll-select")).toHaveValue("OLL-27");
+    await expect(page.locator("#pll-select")).toHaveValue("PLL-T");
+    await expect(row(page, "Total solve")).toContainText(`${(times[times.length - 1]! - 1.9).toFixed(2)} s`);
+    await shot(page, "30-review-solution-moves");
+
+    // A typo is pointed out.
+    await page.getByTestId("solution-edit").click();
+    await input.fill(solve.text.replace("U R U' R' // pair1", "U R U R' // pair1"));
+    await page.getByTestId("solution-save").click();
+    await expect(page.getByTestId("solution-repairs")).toContainText("move 9: U → U'");
+
+    // A draft that can't be followed yet is kept as typed, with the reason, across a reload.
+    await page.getByTestId("solution-edit").click();
+    await input.fill("x2 F R' D2 Lw3");
+    await page.getByTestId("solution-save").click();
+    await expect(card.getByRole("alert")).toContainText(/"Lw3" isn't a move/);
+    await page.reload();
+    await page.getByTestId("solution-edit").click();
+    await expect(input).toHaveValue("x2 F R' D2 Lw3");
     net.assertLocalOnly();
   });
 

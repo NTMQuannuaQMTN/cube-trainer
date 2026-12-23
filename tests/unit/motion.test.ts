@@ -149,3 +149,25 @@ describe("smooth", () => {
     expect(s[0]!.e).toBeCloseTo(0, 5);
   });
 });
+
+describe("expected step ends from the solve's own moves", () => {
+  // A slow cross (ends at 30% of the solve) with a regrip pause early on, at 13%.
+  const SLOW_CROSS: Plan = {
+    length: 14,
+    start: 2,
+    end: 12,
+    pauses: [[3.3, 3.6], [5.0, 5.35], [6.2, 6.45], [7.2, 7.45], [8.0, 8.25], [8.8, 9.2], [10.4, 10.8]],
+  };
+  const fromMoves = { cross: 0.3, pair1: 0.42, pair2: 0.52, pair3: 0.6, f2l: 0.68, oll: 0.84 };
+
+  it("typical splits take the early regrip for the cross", () => {
+    const a = analyseMotion(trace(SLOW_CROSS));
+    expect(a.suggestions.cross).toBeCloseTo(3.3, 0);
+  });
+
+  it("turn-count fractions pick the real cross end and every later step", () => {
+    const a = analyseMotion(trace(SLOW_CROSS), BOUNDARY_ORDER, fromMoves);
+    const want = { cross: 5.0, pair1: 6.2, pair2: 7.2, pair3: 8.0, f2l: 8.8, oll: 10.4 };
+    for (const [id, t] of Object.entries(want)) expect(Math.abs(a.suggestions[id as keyof typeof want]! - t), id).toBeLessThan(0.15);
+  });
+});

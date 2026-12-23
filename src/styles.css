@@ -594,3 +594,9 @@ select, input[type="text"], .marker-edit input {
   .summary-table thead th:nth-child(n + 4), .summary-table td:nth-child(n + 4) { font-size: 0.82rem; }
   .phase-tip { white-space: normal; }
 }
+
+/* Solution card: steps read from the cube's state */
+.solution-steps thead th { font-size: 0.8rem; color: var(--muted); font-weight: 600; border-top: 0; padding-top: 0; }
+.solution-steps th[scope="row"] { width: auto; }
+.solution-steps td { white-space: nowrap; vertical-align: top; }
+.solution-moves { font-weight: 400; overflow-wrap: anywhere; word-spacing: 0.1em; margin-top: 0.15rem; }
