@@ -600,3 +600,28 @@ select, input[type="text"], .marker-edit input {
 .solution-steps th[scope="row"] { width: auto; }
 .solution-steps td { white-space: nowrap; vertical-align: top; }
 .solution-moves { font-weight: 400; overflow-wrap: anywhere; word-spacing: 0.1em; margin-top: 0.15rem; }
+
+/* Scan / move check: one chip per move; status is shown by text, border style and icon-free labels, not colour alone. */
+.scan-review { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.75rem; margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; background: var(--surface-2); }
+.scan-image { max-width: 100%; max-height: 180px; object-fit: contain; align-self: flex-start; border-radius: var(--radius-sm); background: #fff; }
+.scan-lines { display: flex; flex-direction: column; gap: 0.35rem; }
+.scan-line { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.scan-tok { display: inline-flex; flex-direction: column; align-items: center; min-width: 2.6rem; padding: 0.2rem 0.4rem; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-3); color: var(--text); font: inherit; cursor: pointer; line-height: 1.2; }
+.scan-tok:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.scan-tok.is-open { box-shadow: 0 0 0 2px var(--focus); }
+.scan-tok-unsure, .scan-tok-flagged { border: 2px dashed var(--warning); background: var(--warning-soft); }
+.scan-tok-invalid { border: 2px solid var(--red-text); background: var(--red-soft); }
+.scan-tok-decided { border: 2px solid var(--success); background: var(--success-soft); }
+.scan-tok-unsure .scan-score::before, .scan-tok-flagged .scan-score::before { content: "check · "; }
+.scan-tok-invalid .scan-score::before { content: "not a move · "; }
+.scan-tok-decided .scan-score::before { content: "decided · "; }
+.scan-raw { font-size: 1rem; }
+.scan-read { font-size: 0.8rem; color: var(--muted); }
+.scan-score { font-size: 0.7rem; color: var(--muted); }
+.char-unsure { background: var(--warning); color: #141518; border-radius: 2px; padding: 0 1px; }
+.scan-detail { border-left: 3px solid var(--warning); padding-left: 0.6rem; }
+.scan-typed { width: 7rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.2rem 0.4rem; }
+.scan-flags { margin: 0; padding-left: 1.1rem; }
+.scan-confirm { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; margin: 0.4rem 0; background: var(--surface); }
+.scan-confirm .mono { word-break: break-word; }
+.file-btn.is-busy { opacity: 0.7; cursor: progress; }

@@ -1,32 +1,98 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { checkScramble } from "../../review/scramble";
+import { checkReading, type ReadingCheck } from "../../review/scanCheck";
+import { applyToTypedText, readChars, readingToText, readText, type Resolution, type TextReading } from "../../review/scanText";
+import { checkImageFile, scanImageFile } from "../../review/ocr/scanImage";
 import { Badge } from "../../ui/common";
 import { CubeNet } from "../../ui/CubeNet";
+import { ScanReview } from "./ScanReview";
 
-/** Type in (or fix) the scramble of the solve being reviewed. */
+interface Review {
+  reading: TextReading;
+  check: ReadingCheck;
+  imageUrl?: string;
+}
+
+/** Type in, paste, or scan (from a picture) the scramble of the solve being reviewed. */
 export function ScrambleCard({ scramble, onSave }: { scramble: string | undefined; onSave: (s: string | undefined) => void }) {
   const [editing, setEditing] = useState(scramble === undefined);
   const [text, setText] = useState(scramble ?? "");
   const [err, setErr] = useState<string | null>(null);
+  const [review, setReview] = useState<Review | null>(null);
+  const [scanning, setScanning] = useState(false);
   const id = useId();
   const saved = useMemo(() => (scramble ? checkScramble(scramble) : null), [scramble]);
+  const urlRef = useRef<string | null>(null);
 
-  const save = () => {
-    if (!text.trim()) {
+  const dropImage = () => {
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    urlRef.current = null;
+  };
+  useEffect(() => dropImage, []);
+
+  /** Save `value`. Moves flagged by the reader or the checks are shown for a decision first, unless the person just made them. */
+  const saveText = (value: string, decided = false) => {
+    if (!value.trim()) {
       setErr(null);
       if (scramble !== undefined) onSave(undefined);
       setEditing(scramble === undefined);
       return;
     }
-    const c = checkScramble(text);
+    if (!decided) {
+      const reading = readText(value, "scramble");
+      const check = checkReading(reading);
+      const first = check.flags[0];
+      if (first) {
+        setErr(`Move ${first.index + 1}: ${first.reason}${check.flags.length > 1 ? ` (${check.flags.length} moves need a look.)` : ""}`);
+        setReview({ reading, check });
+        return;
+      }
+    }
+    const c = checkScramble(value);
     if (!c.ok) {
       setErr(c.message);
       return;
     }
     setErr(null);
+    setReview(null);
     setText(c.scramble);
     onSave(c.scramble);
     setEditing(false);
+  };
+
+  const onScanFile = async (file: File | undefined) => {
+    if (!file) return;
+    const ok = checkImageFile(file);
+    if (!ok.ok) {
+      setErr(ok.message);
+      return;
+    }
+    dropImage();
+    const url = URL.createObjectURL(file);
+    urlRef.current = url;
+    setErr(null);
+    setScanning(true);
+    try {
+      const res = await scanImageFile(file);
+      const reading = readChars(res.lines, "scramble", "scan");
+      const check = checkReading(reading);
+      if (res.reason) check.problems.unshift({ severity: "error", text: res.reason });
+      setReview({ reading, check, imageUrl: url });
+    } catch {
+      dropImage();
+      setErr("This image couldn't be read. Try a PNG or JPEG screenshot, or type the scramble.");
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const onUse = (decisions: Map<number, Resolution>) => {
+    if (!review) return;
+    const next = review.reading.source === "typed" ? applyToTypedText(text, review.reading, decisions) : readingToText(review.reading, decisions);
+    setText(next);
+    setReview(null);
+    dropImage();
+    saveText(next, true);
   };
 
   return (
@@ -36,15 +102,16 @@ export function ScrambleCard({ scramble, onSave }: { scramble: string | undefine
         {saved?.ok && !editing && <Badge tone="neutral">{saved.moves} moves</Badge>}
       </div>
       {editing ? (
+        <>
         <form
           className="scramble-form"
           onSubmit={(e) => {
             e.preventDefault();
-            save();
+            saveText(text);
           }}
         >
           <label htmlFor={`${id}-input`} className="muted small">
-            Type or paste the scramble you used, for example from your timer. Optional.
+            Type or paste the scramble you used, for example from your timer, or scan a screenshot of it. Optional.
           </label>
           <textarea
             id={`${id}-input`}
@@ -62,7 +129,7 @@ export function ScrambleCard({ scramble, onSave }: { scramble: string | undefine
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                save();
+                saveText(text);
               }
             }}
           />
@@ -75,6 +142,21 @@ export function ScrambleCard({ scramble, onSave }: { scramble: string | undefine
             <button type="submit" className="btn btn-primary btn-sm" data-testid="scramble-save">
               Save scramble
             </button>
+            <label className={`btn btn-secondary btn-sm file-btn${scanning ? " is-busy" : ""}`}>
+              {scanning ? "Reading image…" : "Scan from image"}
+              <input
+                type="file"
+                accept="image/*"
+                className="visually-hidden"
+                disabled={scanning}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  void onScanFile(f);
+                }}
+                data-testid="scramble-scan-input"
+              />
+            </label>
             {scramble !== undefined && (
               <button
                 type="button"
@@ -82,6 +164,8 @@ export function ScrambleCard({ scramble, onSave }: { scramble: string | undefine
                 onClick={() => {
                   setText(scramble);
                   setErr(null);
+                  setReview(null);
+                  dropImage();
                   setEditing(false);
                 }}
               >
@@ -90,6 +174,20 @@ export function ScrambleCard({ scramble, onSave }: { scramble: string | undefine
             )}
           </div>
         </form>
+          {review && (
+            <ScanReview
+              reading={review.reading}
+              check={review.check}
+              imageUrl={review.imageUrl}
+              useLabel={review.reading.source === "scan" ? "Use this scramble" : "Save with these decisions"}
+              onUse={onUse}
+              onCancel={() => {
+                setReview(null);
+                dropImage();
+              }}
+            />
+          )}
+        </>
       ) : saved?.ok ? (
         <>
           <p className="mono scramble-text" data-testid="scramble-text">

@@ -5,3 +5,4 @@ playwright-report/
 tests/e2e/.artifacts/
 *.local
 .DS_Store
+tests/scan/.reports/

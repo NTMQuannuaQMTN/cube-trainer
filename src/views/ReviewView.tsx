@@ -34,6 +34,7 @@ import { fillFromSuggestions } from "../review/motion";
 import { checkScramble } from "../review/scramble";
 import { mergeMoveMarks, moveFractions, readSolution } from "../review/solveState";
 import { SolutionCard } from "./review/SolutionCard";
+import { checkVideoFile, formatMiB, MAX_VIDEO_BYTES } from "../review/videoFile";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 
@@ -106,8 +107,10 @@ export function ReviewView({ params, active }: { params: URLSearchParams; active
       if (!file) return;
       setLoadError(null);
       setPending(null);
-      if (file.type && !file.type.startsWith("video/")) {
-        setLoadError(`"${file.name}" doesn't look like a video file.`);
+      // Type and size are checked before anything is read: no object URL, no partial processing.
+      const check = checkVideoFile(file);
+      if (!check.ok) {
+        setLoadError(check.message);
         return;
       }
       const url = URL.createObjectURL(file);
@@ -165,7 +168,7 @@ export function ReviewView({ params, active }: { params: URLSearchParams; active
               <Icon name="video" /> {loading ? "Reading video…" : "Choose video file"}
               <input type="file" accept="video/*" className="visually-hidden" onChange={(e) => void onFile(e, "new")} disabled={loading} data-testid="new-video-input" />
             </label>
-            <p className="muted small">Tip: a phone video filmed from the front works well. Most MP4 (H.264) and WebM files play in current browsers.</p>
+            <p className="muted small">Tip: a phone video filmed from the front works well. Most MP4 (H.264) and WebM files play in current browsers. Files up to {formatMiB(MAX_VIDEO_BYTES)}.</p>
             {mode === "user" && data.reviews.length === 0 && (
               <p className="small">
                 Just exploring?{" "}
@@ -680,6 +683,7 @@ function ActiveReview(p: ActiveProps) {
           solution={review.solution}
           reading={reading}
           hasScramble={scrambleState !== null}
+          scrambleState={scrambleState}
           markers={review.markers}
           oll={review.oll}
           pll={review.pll}

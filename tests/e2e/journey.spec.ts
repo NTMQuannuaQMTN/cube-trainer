@@ -12,7 +12,7 @@ const MOTION = join(ARTIFACTS, "motion-solve.webm");
 const SHOTS = process.env.SCREENSHOT_DIR ?? join(ARTIFACTS, "screenshots");
 mkdirSync(SHOTS, { recursive: true });
 
-const ORIGIN = "http://127.0.0.1:4917";
+const ORIGIN = `http://127.0.0.1:${process.env.E2E_PORT ?? "4917"}`;
 
 /** Record every request the page makes, to prove nothing leaves the machine. */
 function watchNetwork(page: Page) {

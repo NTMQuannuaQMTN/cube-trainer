@@ -107,7 +107,7 @@ export function parseSolution(text: string): SolutionParse {
   return { ok: true, moves, timed };
 }
 
-function notation(m: Move): string {
+export function notation(m: Move): string {
   return m.base + (m.amount === 2 ? "2" : m.amount === 3 ? "'" : "");
 }
 
@@ -201,10 +201,18 @@ export interface StepResult {
   turns: number;
 }
 
+/** One change to a move list, by 0-based move index (insert puts the move before `index`; index = length appends). */
+export type MoveEdit =
+  | { kind: "change"; index: number; move: string }
+  | { kind: "delete"; index: number; count: number }
+  | { kind: "insert"; index: number; move: string };
+
 export interface Repair {
   /** Human description: "move 23: U → U'", "delete move 12 (R)", "insert R' before move 5". */
   text: string;
   moves: string;
+  /** The same change, for showing and (after the person confirms it) applying. */
+  edit: MoveEdit;
 }
 
 export interface SolveTrace {
@@ -386,11 +394,11 @@ export function findRepairs(start: State, moves: readonly Move[]): Repair[] {
   };
   const out: Repair[] = [];
   const seen = new Set<string>();
-  const add = (list: Move[], text: string) => {
+  const add = (list: Move[], text: string, edit: MoveEdit) => {
     const key = list.map(notation).join(" ");
     if (seen.has(key) || out.length >= MAX_REPAIRS) return;
     seen.add(key);
-    out.push({ text, moves: key });
+    out.push({ text, moves: key, edit });
   };
   const turnOf = (m: Move) => applyMoves(SOLVED, [m]);
   for (let i = 0; i < n && out.length < MAX_REPAIRS; i++) {
@@ -399,16 +407,16 @@ export function findRepairs(start: State, moves: readonly Move[]): Repair[] {
     for (const c of OUTER_TURNS) {
       if (c.base === m.base && c.amount === m.amount) continue;
       if (solved(compose(compose(prefix[i]!, turnOf(c)), suffix[i + 1]!))) {
-        add([...moves.slice(0, i), c, ...moves.slice(i + 1)], `move ${i + 1}: ${notation(m)} → ${notation(c)}`);
+        add([...moves.slice(0, i), c, ...moves.slice(i + 1)], `move ${i + 1}: ${notation(m)} → ${notation(c)}`, { kind: "change", index: i, move: notation(c) });
       }
     }
     // Delete move i.
-    if (solved(compose(prefix[i]!, suffix[i + 1]!))) add([...moves.slice(0, i), ...moves.slice(i + 1)], `delete move ${i + 1} (${notation(m)})`);
+    if (solved(compose(prefix[i]!, suffix[i + 1]!))) add([...moves.slice(0, i), ...moves.slice(i + 1)], `delete move ${i + 1} (${notation(m)})`, { kind: "delete", index: i, count: 1 });
   }
   for (let i = 0; i <= n && out.length < MAX_REPAIRS; i++) {
     for (const c of OUTER_TURNS) {
       if (solved(compose(compose(prefix[i]!, turnOf(c)), suffix[i]!))) {
-        add([...moves.slice(0, i), c, ...moves.slice(i)], i < n ? `insert ${notation(c)} before move ${i + 1}` : `add ${notation(c)} at the end`);
+        add([...moves.slice(0, i), c, ...moves.slice(i)], i < n ? `insert ${notation(c)} before move ${i + 1}` : `add ${notation(c)} at the end`, { kind: "insert", index: i, move: notation(c) });
       }
     }
   }

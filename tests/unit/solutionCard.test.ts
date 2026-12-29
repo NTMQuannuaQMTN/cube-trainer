@@ -17,6 +17,7 @@ function render(solution: string, scramble: number[] | null) {
       solution,
       reading: readSolution(scramble, solution),
       hasScramble: scramble !== null,
+      scrambleState: scramble,
       markers: {},
       oll: { kind: "unknown" },
       pll: { kind: "unknown" },
@@ -70,6 +71,26 @@ describe("SolutionCard", () => {
     const out = text(render(typo, startState(SOLVE.text)));
     expect(out).toContain("After these moves the cube isn't solved");
     expect(out).toContain("move 9: U → U'");
+  });
+
+  it("offers the fix for review only: the typed moves stay as they are until it is applied", () => {
+    const typo = SOLVE.text.replace("U R U' R' // pair1", "U R U R' // pair1");
+    const html = render(typo, startState(SOLVE.text));
+    const out = text(html);
+    expect(out).toContain("Nothing changes until you review and apply one");
+    expect(out).toMatch(/Review change/);
+    expect(html).toContain('data-testid="solution-flags"');
+    expect(out).toMatch(/Move 9 \(U\): After these moves the cube isn't solved; with move 9 \(U\) as U' instead, it is/);
+  });
+
+  it("a look-alike typed in (1 for ') is flagged by move number, not silently read as a prime", () => {
+    const typo = SOLVE.text.replace("U R U' R' // pair1", "U R U1 R' // pair1");
+    const html = render(typo, startState(SOLVE.text));
+    const out = text(html);
+    expect(html).toContain('data-testid="solution-token-flags"');
+    expect(out).toContain("Some moves need a look");
+    expect(out).toMatch(/Move 9 \(U1\): .*misread ' \(prime\)/);
+    expect(out).toContain("Decide them one by one");
   });
 
   it("keeps an unreadable draft and explains what's wrong", () => {

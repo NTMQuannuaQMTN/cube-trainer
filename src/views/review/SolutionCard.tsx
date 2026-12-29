@@ -1,8 +1,13 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { State } from "../../cube/facelets";
 import { boundaryLabel, formatTime, type BoundaryId, type Markers } from "../../review/markers";
+import { applyProposal, checkReading, type Proposal, type ReadingCheck } from "../../review/scanCheck";
+import { applyToTypedText, readChars, readingToText, readText, type Resolution, type TextReading } from "../../review/scanText";
+import { checkImageFile, scanImageFile } from "../../review/ocr/scanImage";
 import { STEP_LABELS, type SolutionReading, type StepResult } from "../../review/solveState";
 import { labelText, type CaseLabel } from "../../training/cases";
 import { Badge, Notice } from "../../ui/common";
+import { ConfirmChange, ScanReview } from "./ScanReview";
 
 /** The boundary each step ends at. */
 const STEP_END: Record<StepResult["id"], BoundaryId> = {
@@ -13,6 +18,8 @@ interface Props {
   solution: string | undefined;
   reading: SolutionReading;
   hasScramble: boolean;
+  /** The scrambled cube (to check the moves against), if the scramble is known. */
+  scrambleState: State | null;
   markers: Markers;
   oll: CaseLabel;
   pll: CaseLabel;
@@ -33,8 +40,69 @@ export function SolutionCard(p: Props) {
   const [editing, setEditing] = useState(p.solution === undefined);
   const [text, setText] = useState(p.solution ?? "");
   const [message, setMessage] = useState<{ tone: "success" | "mistake"; text: string } | null>(null);
+  const [scan, setScan] = useState<{ reading: TextReading; check: ReadingCheck; imageUrl: string } | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [fixing, setFixing] = useState(false);
   const id = useId();
   const r = p.reading;
+  const urlRef = useRef<string | null>(null);
+  const dropImage = () => {
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    urlRef.current = null;
+  };
+  useEffect(() => dropImage, []);
+
+  /** The saved text read move by move, and checked against the cube. */
+  const typed = useMemo(() => {
+    if (!p.solution?.trim()) return null;
+    const reading = readText(p.solution, "moves");
+    return { reading, check: checkReading(reading, p.scrambleState) };
+  }, [p.solution, p.scrambleState]);
+
+  const onScanFile = async (file: File | undefined) => {
+    if (!file) return;
+    const ok = checkImageFile(file);
+    if (!ok.ok) {
+      setMessage({ tone: "mistake", text: ok.message });
+      return;
+    }
+    dropImage();
+    const url = URL.createObjectURL(file);
+    urlRef.current = url;
+    setMessage(null);
+    setScanning(true);
+    try {
+      const res = await scanImageFile(file);
+      const reading = readChars(res.lines, "moves", "scan");
+      const check = checkReading(reading, p.scrambleState);
+      if (res.reason) check.problems.unshift({ severity: "error", text: res.reason });
+      setScan({ reading, check, imageUrl: url });
+    } catch {
+      dropImage();
+      setMessage({ tone: "mistake", text: "This image couldn't be read. Try a PNG or JPEG screenshot, or type the moves." });
+    } finally {
+      setScanning(false);
+    }
+  };
+  const useScan = (decisions: Map<number, Resolution>) => {
+    if (!scan) return;
+    const next = readingToText(scan.reading, decisions);
+    setScan(null);
+    dropImage();
+    setText(next);
+    p.onSave(next);
+    setEditing(false);
+  };
+  const useFixes = (decisions: Map<number, Resolution>) => {
+    if (!typed || !p.solution) return;
+    p.onSave(applyToTypedText(p.solution, typed.reading, decisions));
+    setFixing(false);
+  };
+  const applyChange = (pr: Proposal) => {
+    if (!typed || !p.solution) return;
+    p.onSave(applyProposal(p.solution, typed.reading, pr));
+    setMessage({ tone: "success", text: `Changed: ${pr.text}. Steps and times were worked out again from the new moves.` });
+  };
 
   const save = () => {
     const t = text.trim() ? text : undefined;
@@ -79,6 +147,21 @@ export function SolutionCard(p: Props) {
             <button type="submit" className="btn btn-primary btn-sm" data-testid="solution-save">
               Save moves
             </button>
+            <label className={`btn btn-secondary btn-sm file-btn${scanning ? " is-busy" : ""}`}>
+              {scanning ? "Reading image…" : "Scan from image"}
+              <input
+                type="file"
+                accept="image/*"
+                className="visually-hidden"
+                disabled={scanning}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  void onScanFile(f);
+                }}
+                data-testid="solution-scan-input"
+              />
+            </label>
             {p.solution !== undefined && (
               <button
                 type="button"
@@ -93,14 +176,54 @@ export function SolutionCard(p: Props) {
             )}
           </div>
         </form>
-      ) : (
+      ) : null}
+      {editing && message && (
+        <Notice tone={message.tone} role={message.tone === "mistake" ? "alert" : "status"}>
+          {message.text}
+        </Notice>
+      )}
+      {editing && scan && (
+        <ScanReview
+          reading={scan.reading}
+          check={scan.check}
+          imageUrl={scan.imageUrl}
+          useLabel="Use these moves"
+          onUse={useScan}
+          onCancel={() => {
+            setScan(null);
+            dropImage();
+          }}
+        />
+      )}
+      {!editing && (
         <>
+          {typed && typed.reading.tokens.some((t) => t.status !== "ok") && (
+            <Notice tone="warning" title="Some moves need a look" role={r.kind === "unreadable" ? "status" : "alert"}>
+              <ul className="small" data-testid="solution-token-flags">
+                {typed.check.flags
+                  .filter((f) => typed.reading.tokens[f.index]?.status !== "ok")
+                  .map((f) => (
+                    <li key={f.index}>
+                      Move {f.index + 1} ({typed.reading.tokens[f.index]?.raw}): {f.reason}
+                    </li>
+                  ))}
+              </ul>
+              {!fixing && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFixing(true)} data-testid="solution-fix">
+                  Decide them one by one
+                </button>
+              )}
+            </Notice>
+          )}
+          {fixing && typed && (
+            <ScanReview reading={typed.reading} check={typed.check} useLabel="Save with these decisions" onUse={useFixes} onCancel={() => setFixing(false)} />
+          )}
           {r.kind === "unreadable" && (
             <Notice tone="warning" title="These moves can't be followed yet" role="alert">
               {r.message} Your text is saved as it is; edit it when you're ready.
             </Notice>
           )}
-          {r.kind === "traced" && <Traced {...p} reading={r} onApplyClick={apply} />}
+          {r.kind === "traced" && <Traced {...p} reading={r} onApplyClick={apply} check={typed?.check ?? null} onApplyChange={applyChange} />}
           {message && (
             <Notice tone={message.tone} role={message.tone === "mistake" ? "alert" : "status"}>
               {message.text}
@@ -137,7 +260,34 @@ export function SolutionCard(p: Props) {
   );
 }
 
-function Traced(p: Props & { reading: Extract<SolutionReading, { kind: "traced" }>; onApplyClick: (what: { marks: boolean; cases: boolean }) => void }) {
+/** A proposed fix with a button that shows it before → after, and applies it only when confirmed. */
+function ProposalItem({ proposal, onApply, timed }: { proposal: Proposal; onApply: (p: Proposal) => void; timed: boolean }) {
+  const [open, setOpen] = useState(false);
+  const inserts = proposal.edits.some((e) => e.kind === "insert");
+  return (
+    <li>
+      {proposal.text}{" "}
+      {!open && (
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(true)} data-testid="proposal-review">
+          Review change
+        </button>
+      )}
+      {open && (
+        <ConfirmChange
+          proposal={proposal}
+          note={timed && inserts ? "The inserted turn has no time; the marks around it come from the turns that have one." : timed ? "Changed turns keep their times; the step marks are worked out again." : undefined}
+          onApply={() => {
+            setOpen(false);
+            onApply(proposal);
+          }}
+          onCancel={() => setOpen(false)}
+        />
+      )}
+    </li>
+  );
+}
+
+function Traced(p: Props & { reading: Extract<SolutionReading, { kind: "traced" }>; onApplyClick: (what: { marks: boolean; cases: boolean }) => void; check: ReadingCheck | null; onApplyChange: (pr: Proposal) => void }) {
   const { trace, marks, timed } = p.reading;
   const moves = trace.moves;
   const markCount = Object.keys(marks.markers).length;
@@ -154,20 +304,41 @@ function Traced(p: Props & { reading: Extract<SolutionReading, { kind: "traced" 
       )}
       {!trace.solvedAtEnd && (
         <Notice tone="warning" title="After these moves the cube isn't solved" role="alert">
-          {trace.repairs.length ? (
+          {p.check?.proposals.length ? (
             <>
-              One change would fix it — a typo, or a turn missed:
+              {trace.repairs.length ? "One change would fix it — a typo, or a turn missed" : "These changes would fix it"}. Nothing changes until you review and apply one:
               <ul data-testid="solution-repairs">
-                {trace.repairs.map((x) => (
-                  <li key={x.moves}>{x.text}</li>
+                {p.check.proposals.map((x) => (
+                  <ProposalItem key={x.id} proposal={x} onApply={p.onApplyChange} timed={timed > 0} />
                 ))}
               </ul>
             </>
           ) : (
-            <>Check the scramble and the moves. No single-move change makes them solve the cube.</>
+            <>Check the scramble and the moves. No change of one or two turns makes them solve the cube.</>
           )}{" "}
           Steps below are those reached before then.
         </Notice>
+      )}
+      {p.check && p.check.flags.length > 0 && (
+        <div className="small" data-testid="solution-flags">
+          <p>
+            <strong>Moves to check</strong> (numbered from the first move):
+          </p>
+          <ul>
+            {p.check.flags.map((f) => (
+              <li key={f.index} data-index={f.index} data-severity={f.severity}>
+                Move {f.index + 1} ({trace.moves[f.index]?.notation ?? "?"}): {f.reason}
+              </li>
+            ))}
+          </ul>
+          {trace.solvedAtEnd && p.check.proposals.length > 0 && (
+            <ul data-testid="solution-proposals">
+              {p.check.proposals.map((x) => (
+                <ProposalItem key={x.id} proposal={x} onApply={p.onApplyChange} timed={timed > 0} />
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {trace.crossColor === null ? (
         <p className="small" data-testid="solution-nocross">No cross is ever finished in these moves, so no steps can be read.</p>
