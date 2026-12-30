@@ -98,9 +98,12 @@ test.describe("tier B: labelled synthetic images through the scanner", () => {
     test.setTimeout(600_000);
     SOLVE_SCRAMBLES.forEach((s, i) => expect(fromAlg(s).join(), `scramble for solve ${i + 1}`).toBe(startState(LABELLED_SOLVES[i]!.text).join()));
     const outside: string[] = [];
+    // Uploads count too, even to this machine: scanned images must never be sent anywhere.
+    const uploads: string[] = [];
     page.on("request", (r) => {
       const u = r.url();
       if (!u.startsWith(`http://127.0.0.1:${process.env.E2E_PORT ?? "4917"}`) && !u.startsWith("blob:") && !u.startsWith("data:")) outside.push(u);
+      if (r.method() !== "GET" || (r.postDataBuffer()?.length ?? 0) > 0) uploads.push(`${r.method()} ${u}`);
     });
     await page.goto("/");
     await page.getByTestId("new-video-input").setInputFiles(MOTION);
@@ -160,6 +163,7 @@ test.describe("tier B: labelled synthetic images through the scanner", () => {
     console.log(text);
 
     expect(outside, "requests outside this machine").toEqual([]);
+    expect(uploads, "non-GET requests or requests with a body").toEqual([]);
     expect(scores.filter((s) => s.silentWrong > 0).map((s) => `${s.id}: ${s.detail}`), "silent wrong moves").toEqual([]);
     expect(scores.filter((s) => s.silentSeq).map((s) => s.id), "silent wrong sequences").toEqual([]);
     expect(scores.filter((s) => s.timeSilent > 0).map((s) => `${s.id}: ${s.detail}`), "silent wrong times").toEqual([]);
